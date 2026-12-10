@@ -49,6 +49,7 @@ backfill.py       push an archive of old recordings through the pipeline
 stats.py          what's actually in the notebook
 app.R             the notebook UI: browse, search, tag, edit, play back
 styles.css        styling for the notebook UI
+www/fonts/        the notebook's fonts, served locally, with their licences
 lit_worker.py     literature pass for flagged notes, and the notebook's Redo button
 memory.py         embeds entries so they can be searched by meaning, and related entries found
 notebook_query.py what the notebook's Ask box and Related button call
@@ -404,6 +405,27 @@ is your own machine's. It proves the entries haven't changed since, which is the
 claim a lab notebook needs. For a trusted date you would publish a chain hash
 somewhere outside your control -- a commit, an email, anywhere dated by someone
 else.
+
+## What leaves this machine
+
+Very little, and only where you'd expect:
+
+- **Literature searches**, if you set up OpenClaw: the agent sends search keywords
+  to the web. Your notes stay here; the agent's model is local.
+- **Speech models**, the first time: Parakeet (or Whisper, or Canary) downloads
+  from Hugging Face once. After that `asr.py` loads it from the file on disk and
+  doesn't contact Hugging Face, including on every reload after an idle unload.
+  Hugging Face's usage telemetry is switched off.
+- **Ollama models**, when you pull them.
+
+Nothing else. The notebook serves its own fonts (`www/fonts`, SIL Open Font
+License, licence beside each file), scripts and styles. Links you click open in
+a new tab without telling the other site where the notebook is. Markdown from
+the literature agent and the Ask answers is rendered with raw HTML disabled,
+images turned into links and only http, https and mailto links kept, so nothing
+in a briefing can run or load by itself.
+
+To check the speech model is local: `python3 -c "import asr; print(asr.local_model_source())"`.
 
 ## Security
 

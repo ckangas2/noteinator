@@ -68,7 +68,17 @@ body.theme-frog {
 
 /* 1. IMPORT: Switched to Inter (Clean UI) + Montserrat (Headers)
       Removed JetBrains Mono entirely. */
-@import url('https://fonts.googleapis.com/css2?family=Bitter:wght@400;500;700&family=Inter:wght@300;400;500;600&family=Montserrat:wght@500;600;700&display=swap');
+/* Fonts are served by the notebook itself, from www/fonts, so opening the page
+   never contacts an outside server. All three are SIL Open Font License; the
+   licence for each sits beside its file. They are the variable Latin subsets
+   Google Fonts serves (as mirrored by fontsource): one file covers every weight,
+   and a character outside Latin falls back to the next font in the stack. */
+@font-face { font-family: 'Inter'; src: url('fonts/Inter.woff2') format('woff2');
+             font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Montserrat'; src: url('fonts/Montserrat.woff2') format('woff2');
+             font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Bitter'; src: url('fonts/Bitter.woff2') format('woff2');
+             font-weight: 100 900; font-style: normal; font-display: swap; }
 
 body {
     /* 2. BACKGROUND: Flat dark slate (#202123) is cleaner than gradients.

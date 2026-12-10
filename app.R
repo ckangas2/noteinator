@@ -40,6 +40,26 @@ start_lit_worker <- function() {
   TRUE
 }
 
+# --- MARKDOWN FROM MODELS AND AGENTS ---
+# Literature briefings come from an agent that reads web pages, and answers from a
+# local model. Both arrive as markdown, and Shiny's renderer passes raw HTML straight
+# through: a briefing carrying <img src=x onerror="..."> would run script inside this
+# page, where every entry is in view. Images would also load from whatever site they
+# name. So, before anything reaches the page:
+#   1. every "<" in the source becomes text, which leaves no raw HTML at all;
+#   2. markdown images become ordinary links, so nothing loads by itself;
+#   3. links keep only http, https and mailto addresses -- anything else goes nowhere;
+#   4. links open in a new tab and send no referrer.
+safe_markdown <- function(md) {
+  if (is.null(md) || length(md) == 0 || is.na(md[1])) return(HTML(""))
+  md <- gsub("<", "&lt;", as.character(md[1]), fixed = TRUE)
+  html <- as.character(shiny::markdown(md))
+  html <- gsub('<img src="([^"]*)" alt="([^"]*)"[^>]*>', '<a href="\\1">\\2</a>', html, perl = TRUE)
+  html <- gsub('href="(?!https?://|mailto:)[^"]*"', 'href="#"', html, perl = TRUE, ignore.case = TRUE)
+  html <- gsub("<a href=", "<a target='_blank' rel='noopener noreferrer' href=", html, fixed = TRUE)
+  HTML(html)
+}
+
 # --- MEMORY: ask a question, or find related entries ---
 # notebook_query.py does the work (embeddings and the local model) and writes one
 # JSON file, so this app holds no secrets and never blocks on a model. "related" is
@@ -115,6 +135,13 @@ feed_signature <- function() {
 UPLOAD_DIR <- "www/uploads"
 if (!dir.exists(UPLOAD_DIR)) dir.create(UPLOAD_DIR, recursive = TRUE)
 
+# Shiny only serves www/ by itself when an app is loaded from its folder; this one
+# is started with Rscript app.R and runApp(shinyApp(...)), so nothing in www/ is
+# served unless it's registered here. Attachment thumbnails link to uploads/ and
+# the stylesheet loads its fonts from fonts/.
+addResourcePath("uploads", normalizePath(UPLOAD_DIR))
+if (dir.exists("www/fonts")) addResourcePath("fonts", normalizePath("www/fonts"))
+
 # --- DATABASE MIGRATION (AUTO-RUN) ---
 con <- dbConnect(SQLite(), DB_PATH)
 tryCatch({
@@ -148,6 +175,9 @@ ui <- tagList(
   # typing "lab notebook" in the address bar autocompletes to this app.
   tags$head(
     tags$title("Lab Notebook"),
+    # Links out of the notebook (paper citations) don't tell the other site where
+    # the notebook lives.
+    tags$meta(name = "referrer", content = "no-referrer"),
     tags$link(rel = "icon",
               href = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎙</text></svg>")
   ),
@@ -1064,8 +1094,7 @@ server <- function(input, output, session) {
     tagList(
       clear_link,
       div(class = "ask-answer",
-          HTML(gsub("<a href=", "<a target='_blank' rel='noopener' href=",
-                    as.character(shiny::markdown(result$answer)), fixed = TRUE))),
+          safe_markdown(result$answer)),
       if (length(sources))
         div(class = "ask-sources",
             div(style = "color: #888; font-size: 0.8em; margin-bottom: 4px;",
@@ -1133,7 +1162,7 @@ server <- function(input, output, session) {
                     tags$summary(style = "color: #9575ff; cursor: pointer; font-size: 0.9em;",
                                  paste0("Literature", if (!is.na(rows$lit_query[i])) paste0("  \u00b7  ", rows$lit_query[i]) else "")),
                     div(class = "lit-body", style = "margin-top: 6px;",
-                        HTML(gsub("<a href=", "<a target='_blank' rel='noopener' href=", as.character(shiny::markdown(lit)), fixed = TRUE)))))
+                        safe_markdown(lit))))
           }))
     })
     showModal(modalDialog(title = "Version History",
@@ -1151,14 +1180,14 @@ server <- function(input, output, session) {
     dbDisconnect(con)
     if (nrow(lit) == 0) { showNotification("No literature stored for this entry", type = "warning"); return() }
     blocks <- lapply(seq_len(nrow(lit)), function(i) {
-      # Agent replies are markdown with inline citation links; open them away
+      # Agent replies are markdown with inline citation links. safe_markdown()
+      # strips anything that could run or load by itself, and opens links away
       # from the notebook so a click never loses the page.
-      html <- as.character(shiny::markdown(lit$response[i]))
-      html <- gsub("<a href=", "<a target='_blank' rel='noopener' href=", html, fixed = TRUE)
+      html <- safe_markdown(lit$response[i])
       div(style = "border-bottom: 1px solid #333; padding: 14px 0;",
           div(style = "color: var(--accent-primary); font-size: 0.8em; font-weight: 600; margin-bottom: 8px;",
               paste0(lit$category[i], "  \u00b7  ", lit$query[i])),
-          div(class = "lit-body", HTML(html)),
+          div(class = "lit-body", html),
           div(style = "color: #666; font-size: 0.75em; margin-top: 8px;",
               paste0(lit$agent[i], "  \u00b7  ", lit$ran_at[i])))
     })
