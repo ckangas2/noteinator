@@ -79,23 +79,36 @@ run_query <- function(args, timeout = 45) {
   if (is.null(res)) list(ok = FALSE, error = "couldn't read the result") else res
 }
 
-# --- DAY SIGN-OFF ---
-# signoff.py holds the hashing and the chain; this app only asks it for a day's
-# state, tells it to sign, or asks it to verify. All quick, so all waited for.
-SIGNOFF <- normalizePath("signoff.py", mustWork = FALSE)
+# --- WHEN TO REDRAW THE FEED ---
+# The feed used to redraw whenever the database file changed at all. Plenty of writes
+# change nothing on screen -- the worker storing embeddings after every note, for one --
+# and each redraw rebuilt every row and threw away your scroll position and search.
+# This asks the database for a fingerprint of exactly what the feed displays, and the
+# feed redraws only when that changes. Every edit the notebook itself makes moves one
+# of these numbers: a transcript edit adds a history row, a delete changes the count,
+# Redo sets and clears its flag, tags are compared whole.
+FEED_SIGNATURE_SQL <- "
+  SELECT (SELECT COUNT(*) || '/' || COALESCE(MAX(id), 0) || '/' ||
+                 COALESCE(SUM(LENGTH(content) + LENGTH(COALESCE(raw_transcript, ''))), 0) || '/' ||
+                 COALESCE(SUM(redo_request IS NOT NULL
+                              AND redo_requested_at > datetime('now', '-30 minutes')), 0) || '/' ||
+                 COALESCE(GROUP_CONCAT(COALESCE(manual_note, ''), '~'), '')
+          FROM lab_notes WHERE deleted_at IS NULL)
+      || '|' || (SELECT COUNT(*) FROM note_literature WHERE status = 'ok')
+      || '|' || (SELECT COUNT(*) FROM entry_attachments)
+      || '|' || (SELECT COUNT(*) FROM entry_history)
+      || '|' || (SELECT COUNT(*) FROM extraction_history)"
 
-run_signoff <- function(args, timeout = 30) {
-  if (!file.exists(SIGNOFF))
-    return(list(ok = FALSE, error = "signoff.py isn't next to app.R"))
-  out <- tempfile("noteinator-signoff-", fileext = ".json")
-  on.exit(unlink(out), add = TRUE)
-  cmd <- paste("python3", shQuote(SIGNOFF), "--db", shQuote(normalizePath(DB_PATH)),
-               paste(args, collapse = " "), "--out", shQuote(out))
-  system2("/bin/bash", c("-lc", shQuote(cmd)), wait = TRUE, stdout = FALSE, stderr = FALSE,
-          timeout = timeout)
-  if (!file.exists(out)) return(list(ok = FALSE, error = "the sign-off didn't finish"))
-  res <- tryCatch(jsonlite::fromJSON(out, simplifyDataFrame = FALSE), error = function(e) NULL)
-  if (is.null(res)) list(ok = FALSE, error = "couldn't read the result") else res
+feed_signature <- function() {
+  if (!file.exists(DB_PATH)) return(NULL)
+  tryCatch({
+    con <- dbConnect(SQLite(), DB_PATH)
+    on.exit(dbDisconnect(con))
+    dbGetQuery(con, FEED_SIGNATURE_SQL)[[1]]
+  }, error = function(e) {
+    fi <- file.info(DB_PATH)          # fall back to the old behaviour rather than freeze
+    paste(fi$mtime, fi$size)
+  })
 }
 
 # --- ASSET MANAGEMENT ---
@@ -214,6 +227,15 @@ ui <- tagList(
     });
     
     $(document).on('click', '#floating_entry_editor, .btn-entry-tool, .attachment-thumb', function(e) { e.stopPropagation(); });
+
+    // The audio player is built when Play is pressed, then starts.
+    $(document).on('click', '.btn-audio', function(e) {
+       e.stopPropagation();
+       var player = $('<audio controls autoplay>')
+         .attr('src', $(this).data('src'))
+         .css({ maxWidth: '280px', height: '32px' });
+       $(this).replaceWith(player);
+    });
 
     // Enter asks the question, so you don't have to reach for the button.
     $(document).on('keydown', '#ask_question', function(e) {
@@ -384,28 +406,6 @@ ui <- tagList(
       .close { color: #fff; text-shadow: none; opacity: 0.8; }
       .close:hover { opacity: 1; color: var(--accent-primary); }
 
-      /* The day bar */
-      .day-bar, .day-bar * { box-sizing: border-box; }
-      .day-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-                 width: 100%; background: #1A1A1A; border: 1px solid #333; border-radius: 8px;
-                 padding: 8px 12px; margin-bottom: 12px; }
-      .day-bar .day-name { font-family: 'Montserrat', sans-serif; font-weight: 700;
-                           color: var(--accent-primary); letter-spacing: -0.5px; }
-      .day-bar .day-count { color: #bbb; }
-      .day-bar .day-state { font-size: 0.85em; padding: 2px 8px; border-radius: 10px;
-                            border: 1px solid #444; color: #aaa; }
-      .day-bar .day-state.signed { border-color: #26c281; color: #26c281; }
-      .day-bar .day-state.changed { border-color: #ffab40; color: #ffab40; }
-      .day-bar .day-chain { font-family: monospace; font-size: 0.8em; color: #666; }
-      .day-bar .day-actions { margin-left: auto; display: flex; gap: 8px; }
-      .day-bar .btn { background: #222; border: 1px solid #444; color: #eee; border-radius: 6px;
-                      padding: 5px 12px; cursor: pointer; font-size: 0.9em; }
-      .day-bar .btn:hover { border-color: var(--accent-primary); color: var(--accent-primary); }
-      .day-bar .btn-primary { background: var(--accent-primary); border-color: var(--accent-primary);
-                              color: #06181b; font-weight: 600; }
-      .verify-row { padding: 6px 0; border-bottom: 1px solid #333; color: #ccc; }
-      .verify-row .vday { font-family: monospace; color: #ffab40; margin-right: 10px; }
-
       /* Ask your notebook */
       /* This app loads no Bootstrap CSS, so border-box has to be said out loud --
          without it the padding and border push these past their container. */
@@ -436,6 +436,9 @@ ui <- tagList(
                     font-size: 0.9em; }
       .ask-source .src-id { color: var(--accent-primary); font-family: monospace; cursor: pointer; }
       .ask-source .src-date { color: #888; font-size: 0.85em; font-family: monospace; }
+      .ask-clear { float: right; color: #888; font-size: 0.85em; margin: 8px 0 0 12px;
+                   cursor: pointer; text-decoration: none; }
+      .ask-clear:hover { color: var(--accent-primary); }
       .ask-working { color: var(--accent-primary); font-size: 0.9em; margin-top: 10px; }
       .ask-error { color: #ff8a80; font-size: 0.9em; margin-top: 10px; }
       .related-entry { border-bottom: 1px solid #333; padding: 8px 0; }
@@ -465,14 +468,11 @@ ui <- tagList(
         )
     ),
     
-    uiOutput("day_bar"),
-
     div(class = "ask-card",
         div(class = "ask-row",
             textInput("ask_question", label = NULL, width = "100%",
-                      placeholder = "Ask your notebook — e.g. what did I decide about the wash buffer?"),
-            actionButton("ask_go", "Ask", icon = icon("search"), class = "btn-primary"),
-            actionButton("ask_clear", "Clear", class = "btn-secondary")),
+                      placeholder = "Ask your notebook\u2026"),
+            actionButton("ask_go", "Ask", icon = icon("search"), class = "btn-primary")),
         uiOutput("ask_result")
     ),
 
@@ -512,7 +512,7 @@ server <- function(input, output, session) {
   observeEvent(input$filter_category, { active_filter(input$filter_category) })
   
   poll_data <- reactivePoll(4000, session,
-                            checkFunc = function() { if (file.exists(DB_PATH)) { fi <- file.info(DB_PATH); paste(fi$mtime, fi$size) } else NULL },
+                            checkFunc = feed_signature,
                             valueFunc = function() {
                               con <- dbConnect(SQLite(), DB_PATH)
                               on.exit(dbDisconnect(con))
@@ -590,9 +590,10 @@ server <- function(input, output, session) {
                                   if (length(file) == 0) return("")
                                   file <- file[1]
                                   url <- paste0("audio/", utils::URLencode(file, reserved = TRUE))
-                                  paste0("<div style='margin-top:6px;'><audio controls preload='none' ",
-                                         "style='max-width:280px;height:32px;' src='", url, "'>",
-                                         "<a href='", url, "'>", file, "</a></audio></div>")
+                                  # A button, not a player: a page of built-in audio players is
+                                  # heavy for the browser. The player is made on the first click.
+                                  paste0("<div style='margin-top:6px;'><button class='btn-entry-tool btn-audio' ",
+                                         "data-src='", url, "'><i class='fa fa-play'></i> Play</button></div>")
                                 })
                                 
                                 agg$display <- paste0(
@@ -662,8 +663,11 @@ server <- function(input, output, session) {
     if(nrow(df) == 0) return(NULL)
     filter_val <- active_filter()
     if (filter_val != "All") { df <- df %>% filter(grepl(filter_val, categories_str)) }
-    df$note_render <- map_chr(1:nrow(df), function(i) {
-      row <- df[i,]
+    # Plain vectors, not df[i, ]: slicing a tibble one row at a time was the slowest
+    # thing on the page, and it ran on every redraw and every filter click.
+    note_ids <- df$id; note_tags <- df$manual_note
+    df$note_render <- map_chr(seq_len(nrow(df)), function(i) {
+      row <- list(id = note_ids[i], manual_note = note_tags[i])
       if (is.na(row$manual_note) || row$manual_note == "") {
         paste0("<span class='ghost-pill' onclick='Shiny.setInputValue(\"note_action_new\", {id: \"ghost_new\", row: 0, db_id: ", row$id, "}, {priority: \"event\"})' style='border: 1px dashed #555; color: #666; padding: 2px 10px; border-radius: 12px; font-size: 0.8em; cursor: pointer; display: inline-block;'>+ Tag</span>")
       } else {
@@ -678,7 +682,7 @@ server <- function(input, output, session) {
     # Date column shows the phone-side capture time (recorded_at) when present,
     # falling back to transcription time for legacy v10 rows.
     datatable(df %>% select(ID = id, Date = effective_time, Entry = display, `My Notes` = note_render), escape = FALSE, selection = "single", rownames = FALSE, editable = FALSE, 
-              options = list(pageLength = 200, dom = 'ft', autoWidth = FALSE, columnDefs = list(list(visible = FALSE, targets = 0), list(width = '130px', targets = 1), list(width = '35%', targets = 3)), language = list(search = "Search:")), 
+              options = list(pageLength = 50, dom = 'ftp', autoWidth = FALSE, columnDefs = list(list(visible = FALSE, targets = 0), list(width = '130px', targets = 1), list(width = '35%', targets = 3)), language = list(search = "Search:")), 
               callback = JS("// No blocking callback")) %>% formatDate(2, method = "toLocaleString")
   })
   
@@ -708,102 +712,6 @@ server <- function(input, output, session) {
       showNotification("Redo queued, but lit_worker.py wasn't found next to app.R. It will run with the next literature pass.", type = "warning", duration = 8)
     }
   })
-  # --- THE DAY BAR AND SIGN-OFF -------------------------------------------------
-  # Re-read whenever the feed polls, so a note arriving mid-afternoon moves the count
-  # and a signed day turns amber the moment something it covered is edited.
-  day_state <- reactiveVal(NULL)
-  refresh_day <- function() day_state(run_signoff(c("--day", format(Sys.Date(), "%Y-%m-%d"))))
-
-  observe({
-    poll_data()            # same heartbeat as the feed
-    refresh_day()
-  })
-
-  output$day_bar <- renderUI({
-    st <- day_state()
-    if (is.null(st)) return(NULL)
-    if (!isTRUE(st$ok))
-      return(div(class = "day-bar",
-                 span(class = "day-state changed",
-                      if (is.null(st$error)) "sign-off unavailable" else st$error)))
-    count <- st$entry_count
-    state <- if (!isTRUE(st$signed)) {
-      span(class = "day-state", "not signed")
-    } else if (isTRUE(st$unchanged)) {
-      span(class = "day-state signed", paste("signed", substr(st$signed_at, 12, 16)))
-    } else {
-      span(class = "day-state changed", "changed since signing")
-    }
-    div(class = "day-bar",
-        span(class = "day-name", format(Sys.Date(), "%A %d %B")),
-        span(class = "day-count",
-             paste(count, if (count == 1) "entry" else "entries")),
-        state,
-        if (isTRUE(st$signed)) span(class = "day-chain", substr(st$chain_hash, 1, 12)),
-        if (isTRUE(st$signed) && !is.null(st$note) && nzchar(st$note))
-          span(style = "color: #999; font-style: italic;", st$note),
-        div(class = "day-actions",
-            actionButton("verify_chain", "Verify", class = "btn"),
-            actionButton("open_signoff", if (isTRUE(st$signed)) "Sign again" else "Sign off",
-                         class = if (isTRUE(st$signed)) "btn" else "btn btn-primary")))
-  })
-
-  observeEvent(input$open_signoff, {
-    st <- day_state()
-    already <- isTRUE(st$signed)
-    showModal(modalDialog(
-      title = if (already) "Sign this day again" else "Sign off on today",
-      div(
-        p(style = "color: #ccc;",
-          sprintf("This records a fingerprint of today's %d entr%s, chained to the last signed day. If any of them change afterwards, the day stops matching and says so.",
-                  st$entry_count, if (st$entry_count == 1) "y" else "ies")),
-        if (already) p(style = "color: #ffab40;",
-                       "Today is already signed. Signing again replaces that signature; any day signed after today would need re-signing too."),
-        textAreaInput("signoff_note", "A line about the day (optional)", width = "100%", rows = 2)),
-      footer = tagList(modalButton("Cancel"),
-                       actionButton("confirm_signoff", if (already) "Sign again" else "Sign",
-                                    class = "btn-primary")),
-      size = "m", easyClose = TRUE))
-  })
-
-  observeEvent(input$confirm_signoff, {
-    note <- trimws(if (is.null(input$signoff_note)) "" else input$signoff_note)
-    args <- c("--day", format(Sys.Date(), "%Y-%m-%d"), "--sign", "--force")
-    if (nzchar(note)) args <- c(args, "--note", shQuote(note))
-    res <- run_signoff(args)
-    removeModal()
-    if (isTRUE(res$ok)) {
-      day_state(res)
-      showNotification(paste("Day signed:", substr(res$chain_hash, 1, 12)), type = "message")
-    } else {
-      showNotification(paste("Not signed --", if (is.null(res$error)) "it failed" else res$error),
-                       type = "error", duration = 8)
-    }
-  })
-
-  observeEvent(input$verify_chain, {
-    res <- run_signoff("--verify")
-    body <- if (!isTRUE(res$ok)) {
-      div(class = "ask-error", if (is.null(res$error)) "The check failed." else res$error)
-    } else if (length(res$problems) == 0) {
-      div(span(style = "color: #26c281; font-size: 1.1em;", icon("check"), " Chain intact"),
-          div(style = "color: #999; margin-top: 6px;",
-              sprintf("%d signed day%s, each one matching its entries and the day before it.",
-                      res$days, if (res$days == 1) "" else "s")))
-    } else {
-      tagList(
-        div(style = "color: #ffab40; margin-bottom: 8px;",
-            sprintf("%d of %d signed day(s) don't match:", length(res$problems), res$days)),
-        lapply(res$problems, function(p)
-          div(class = "verify-row", span(class = "vday", p$day), span(p$what))),
-        div(class = "ask-note",
-            "\"Entries changed since signing\" means notes covered by that day were edited or deleted afterwards. \"Chain broken\" means an earlier signature itself was replaced."))
-    }
-    showModal(modalDialog(title = "Sign-off chain",
-      div(style = "max-height: 60vh; overflow-y: auto;", body),
-      size = "l", easyClose = TRUE, footer = modalButton("Close")))
-  })
-
   # --- ASK YOUR NOTEBOOK ---------------------------------------------------------
   # One state value: NULL, or a list with status "running", "done" or "error".
   ask_state <- reactiveVal(NULL)
@@ -859,15 +767,18 @@ server <- function(input, output, session) {
     if (identical(state$status, "running"))
       return(div(class = "ask-working", icon("refresh", class = "fa-spin"),
                  " Reading your notebook… a local model is writing the answer, which takes up to a minute."))
+    # Anything that stays on screen gets a way to dismiss it.
+    clear_link <- actionLink("ask_clear", "\u00d7 clear", class = "ask-clear")
     if (identical(state$status, "error"))
-      return(div(class = "ask-error", icon("exclamation-triangle"), " ", state$error))
+      return(div(class = "ask-error", clear_link, icon("exclamation-triangle"), " ", state$error))
 
     result <- state$result
     if (!isTRUE(result$ok))
-      return(div(class = "ask-error", icon("exclamation-triangle"), " ",
+      return(div(class = "ask-error", clear_link, icon("exclamation-triangle"), " ",
                  if (is.null(result$error)) "The search failed." else result$error))
     sources <- if (is.null(result$sources)) list() else result$sources
     tagList(
+      clear_link,
       div(class = "ask-answer",
           HTML(gsub("<a href=", "<a target='_blank' rel='noopener' href=",
                     as.character(shiny::markdown(result$answer)), fixed = TRUE))),

@@ -377,14 +377,14 @@ be off by however long the file took to arrive.
 
 ## Signing off a day
 
-A notebook is worth more if you can show it hasn't been quietly rewritten. At the
-end of the day the notebook's top bar shows what the day holds and offers **Sign
-off**; signing records a fingerprint of that day's entries along with the previous
-signed day's fingerprint, so each signature depends on every one before it.
+A notebook is worth more if you can show it hasn't been quietly rewritten.
+`signoff.py` closes out a day from the terminal: it records a fingerprint of that
+day's entries along with the previous signed day's fingerprint, so each signature
+depends on every one before it.
 
-Edit a signed entry afterwards and the bar turns amber: *changed since signing*.
-Re-sign an old day to cover that up and every day after it stops matching, which
-**Verify** reports as a broken chain. Nothing is locked and nothing is forbidden
+Edit a signed entry afterwards and that day stops matching its signature. Re-sign
+an old day to cover that up and every day after it stops matching, which
+`--verify` reports as a broken chain. Nothing is locked and nothing is forbidden
 -- you can always edit and re-sign -- but the record says what happened.
 
 ```bash
