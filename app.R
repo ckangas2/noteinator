@@ -361,8 +361,15 @@ ui <- tagList(
     });
 
     // Enter asks the question, so you don't have to reach for the button.
+    // Shiny holds a text box's value back for 250ms before sending it, so clicking
+    // Ask straight away would ask the PREVIOUS question (or none, the first time).
+    // A change event sends the value with no delay; the click follows it.
     $(document).on('keydown', '#ask_question', function(e) {
-       if (e.key === 'Enter') { e.preventDefault(); $('#ask_go').click(); }
+       if (e.key === 'Enter') {
+         e.preventDefault();
+         $(this).trigger('change');
+         setTimeout(function() { $('#ask_go').click(); }, 0);
+       }
     });
   ")),
   
