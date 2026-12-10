@@ -94,7 +94,9 @@ specific and usually found empirically.
 **What would be new here** is the pairing with a folding reporter: using the reporter to
 tell those two cases apart, rather than inferring from yield alone.
 
-*Demo briefing -- written for this sample notebook, not a real literature search.*"""
+*Demo briefing -- written for this sample notebook, not a real literature search.*
+
+Searched: soluble expression temperature induction; folding reporter (grants)"""
 
 # What the pretend literature search "finds" for the simulated recording.
 SIM_BRIEFING = """**Known already?** Mostly. Running conditions side by side on one plate is the
@@ -103,7 +105,9 @@ standard way to keep day-to-day variation out of a comparison.
 **Worth checking** is position on the plate: edge wells evaporate faster, so alternating
 the two buffers across the plate, rather than giving each its own half, keeps that out too.
 
-*Demo briefing -- written for this sample notebook, not a real literature search.*"""
+*Demo briefing -- written for this sample notebook, not a real literature search.*
+
+Searched: plate layout edge effects; buffer comparison assay design"""
 
 SIM_TRANSCRIPT = ("Quick thought before I forget, if we run the two buffers side by side on the same "
                   "plate rather than on separate days, that takes the day to day drift out of the "

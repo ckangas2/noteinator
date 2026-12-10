@@ -114,6 +114,13 @@ Rules, which matter more than completeness:
   trials. If funding or trials matter for this note, spend one call with
   sources="grants" or sources="trials" rather than reporting the gap.
 - Under 200 words. Markdown. No preamble, no sign-off.
+- End with one last line, exactly in this shape:
+  Searched: term one; term two
+  List the terms you actually passed to the search tool, in the order you tried
+  them, separated by semicolons -- not a description of what you looked for. Add
+  the sources in brackets after a term when you restricted them, e.g.
+  "cavitation peristaltic pump (grants)". This line is shown with the briefing, so
+  it must be the real terms even when they found nothing.
 """
 
 CATEGORY_PROMPTS = {

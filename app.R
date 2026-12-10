@@ -98,6 +98,24 @@ start_demo_recording <- function(db) {
 #   2. markdown images become ordinary links, so nothing loads by itself;
 #   3. links keep only http, https and mailto addresses -- anything else goes nowhere;
 #   4. links open in a new tab and send no referrer.
+# The agent ends a briefing with a line naming the terms it actually searched
+# (see RULES in lit_worker.py). Split that off so the card can show it as
+# provenance rather than leave it sitting in the prose. perl = TRUE for \\s and
+# the lazy quantifiers; a briefing written before this existed has no such line
+# and comes back unchanged.
+LIT_SEARCHED_PAT <- "^\\s*[*_]{0,2}Searched:?[*_]{0,2}\\s*:?\\s*"
+split_searched <- function(md) {
+  if (is.null(md) || is.na(md) || !nzchar(md)) return(list(body = md, searched = NULL))
+  lines <- strsplit(md, "\n", fixed = TRUE)[[1]]
+  hits <- which(grepl(LIT_SEARCHED_PAT, lines, perl = TRUE, ignore.case = TRUE))
+  if (!length(hits)) return(list(body = md, searched = NULL))
+  i <- hits[length(hits)]            # the last one: the agent's closing line
+  terms <- trimws(sub(LIT_SEARCHED_PAT, "", lines[i], perl = TRUE, ignore.case = TRUE))
+  terms <- trimws(sub("[*_]+$", "", terms, perl = TRUE))
+  list(body = paste(lines[-i], collapse = "\n"),
+       searched = if (nzchar(terms)) terms else NULL)
+}
+
 safe_markdown <- function(md) {
   if (is.null(md) || length(md) == 0 || is.na(md[1])) return(HTML(""))
   md <- gsub("<", "&lt;", as.character(md[1]), fixed = TRUE)
@@ -620,6 +638,15 @@ ui <- tagList(
       .ask-clear:hover { color: var(--accent-primary); }
       .ask-working { color: var(--accent-primary); font-size: 0.9em; margin-top: 10px; }
       .ask-error { color: #ff8a80; font-size: 0.9em; margin-top: 10px; }
+      .lit-searched {
+        display: flex; gap: 8px; align-items: baseline; margin-top: 10px;
+        font-size: 0.78em; line-height: 1.5;
+      }
+      .lit-searched-label {
+        color: #666; text-transform: none; flex: none;
+        border: 1px solid #333; border-radius: 999px; padding: 1px 8px;
+      }
+      .lit-searched-terms { color: #9aa; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
       .related-entry { border-bottom: 1px solid #333; padding: 8px 0; cursor: pointer; }
       .related-entry:hover { background: rgba(255,255,255,0.03); }
       .related-score { color: #888; font-size: 0.8em; font-family: monospace; float: right; }
@@ -1512,11 +1539,19 @@ server <- function(input, output, session) {
       # Agent replies are markdown with inline citation links. safe_markdown()
       # strips anything that could run or load by itself, and opens links away
       # from the notebook so a click never loses the page.
-      html <- safe_markdown(lit$response[i])
+      parts <- split_searched(lit$response[i])
+      html <- safe_markdown(parts$body)
       div(style = "border-bottom: 1px solid #333; padding: 14px 0;",
           div(style = "color: var(--accent-primary); font-size: 0.8em; font-weight: 600; margin-bottom: 8px;",
               paste0(lit$category[i], "  \u00b7  ", lit$query[i])),
           div(class = "lit-body", html),
+          # What the agent actually searched, which is not always what it was asked
+          # to search. Briefings written before the agent was asked for this have
+          # no such line, and the row is left out.
+          if (!is.null(parts$searched))
+            div(class = "lit-searched",
+                span(class = "lit-searched-label", "Searched"),
+                span(class = "lit-searched-terms", parts$searched)),
           div(style = "color: #666; font-size: 0.75em; margin-top: 8px;",
               paste0(lit$agent[i], "  \u00b7  ", lit$ran_at[i])))
     })

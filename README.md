@@ -218,6 +218,12 @@ published versions, an Observation gets asked whether the effect has been
 reported. Each prompt carries a tool budget and a word limit, because an
 open-ended "search the literature" sends an agent exploring until it times out.
 
+Each briefing ends with the terms the agent actually passed to the search tool,
+and the notebook shows those under the briefing rather than in it. What the agent
+searched is not always what it was asked to search, and that is the quickest way
+to see why a briefing missed: the card shows the query the extraction pass wrote
+at the top, and the agent's own terms at the foot.
+
 The prompt also says how to report an empty database. A search that ran and
 matched nothing is a zero, not an unverified result, and the agent is told to
 quote the per-database status the search returns rather than guess that a

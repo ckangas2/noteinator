@@ -230,6 +230,8 @@ check("14 the prompt tells the agent to read each database's status, not guess a
       "outage" in prompt and "status" in prompt and "a query no database will match" in prompt)
 check("14 and to spend a call on grants rather than report the gap",
       'sources="grants"' in prompt)
+check("14 and to end with the terms it actually searched",
+      "Searched: term one; term two" in prompt and "actually passed to the search tool" in prompt)
 
 import shutil; shutil.rmtree(SCRATCH, ignore_errors=True)
 print(f"\n{sum(results)}/{len(results)} passed")
