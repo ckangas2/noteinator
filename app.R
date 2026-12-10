@@ -360,6 +360,56 @@ ui <- tagList(
        $(this).replaceWith(player);
     });
 
+    // Clicking an entry's number -- in Related, or in the sources under an Ask answer
+    // -- goes to that entry in the feed. A recording that produced several entries is
+    // one row carrying all their ids, so match against the whole list.
+    function nbRowFor(api, id) {
+      var found = null;
+      api.rows().every(function () {
+        if (found !== null) return;
+        var el = $(this.node()).find('.entry-text-clickable');
+        var ids = el.length ? String(el.attr('data-ids')).split(',')
+                            : [String(this.data()[0])];
+        if ($.inArray(String(id), ids) !== -1) found = this.index();
+      });
+      return found;
+    }
+    function nbJumpToEntry(id, tries) {
+      var table = $('#table_notes table');
+      if (!table.length || !$.fn.DataTable || !$.fn.DataTable.isDataTable(table[0])) {
+        if (tries > 0) return setTimeout(function () { nbJumpToEntry(id, tries - 1); }, 150);
+        return;
+      }
+      var api = table.DataTable();
+      var idx = nbRowFor(api, id);
+      if (idx === null) {
+        // Not in the table yet: the category filter may still be clearing, or the
+        // feed may not have redrawn. Keep looking for a couple of seconds.
+        if (tries > 0) return setTimeout(function () { nbJumpToEntry(id, tries - 1); }, 150);
+        return;
+      }
+      var visible = function () {
+        return $.inArray(idx, api.rows({ search: 'applied', order: 'applied' }).indexes().toArray());
+      };
+      if (visible() === -1) api.search('').draw(false);   // the search box was hiding it
+      var pos = visible();
+      if (pos === -1) return;
+      api.page(Math.floor(pos / api.page.len())).draw(false);
+      var node = api.row(idx).node();
+      if (!node) return;
+      $(node).find('.entry-container').addClass('nb-jumped');
+      node.scrollIntoView({ block: 'center' });
+      setTimeout(function () { $(node).find('.entry-container').removeClass('nb-jumped'); }, 3000);
+    }
+    $(document).on('click', '.src-id, .related-entry', function (e) {
+      var id = $(this).attr('data-id') || $(this).find('[data-id]').attr('data-id');
+      if (!id) return;
+      e.preventDefault(); e.stopPropagation();
+      $('#shiny-modal').modal('hide');                    // Related opens in a dialog
+      Shiny.setInputValue('jump_to_entry', id, {priority: 'event'});   // clears a category filter
+      nbJumpToEntry(id, 20);
+    });
+
     // Enter asks the question, so you don't have to reach for the button.
     // Shiny holds a text box's value back for 250ms before sending it, so clicking
     // Ask straight away would ask the PREVIOUS question (or none, the first time).
@@ -571,7 +621,8 @@ ui <- tagList(
       .ask-clear:hover { color: var(--accent-primary); }
       .ask-working { color: var(--accent-primary); font-size: 0.9em; margin-top: 10px; }
       .ask-error { color: #ff8a80; font-size: 0.9em; margin-top: 10px; }
-      .related-entry { border-bottom: 1px solid #333; padding: 8px 0; }
+      .related-entry { border-bottom: 1px solid #333; padding: 8px 0; cursor: pointer; }
+      .related-entry:hover { background: rgba(255,255,255,0.03); }
       .related-score { color: #888; font-size: 0.8em; font-family: monospace; float: right; }
 
       /* ================================================================
@@ -879,6 +930,7 @@ ui <- tagList(
       #app_container .job-ellipsis::after { content: '\\2026'; }
       #app_container .job-source { color: var(--faint); font-size: 0.76rem; padding-top: 4px;
                                    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #app_container tr:has(.nb-jumped) { animation: just-arrived 3s ease-out 1; }
       #app_container tr:has(.just-arrived) { animation: just-arrived 4s ease-out 1; }
       @keyframes just-arrived {
         0%, 30% { border-color: var(--accent-primary); box-shadow: 0 0 0 3px rgba(0, 188, 212, 0.18); }
@@ -889,7 +941,7 @@ ui <- tagList(
       }
       @media (prefers-reduced-motion: reduce) {
         #app_container .job-card, #app_container .job-step.active .job-dot,
-        #app_container tr:has(.just-arrived) { animation: none !important; }
+        #app_container tr:has(.just-arrived), #app_container tr:has(.nb-jumped) { animation: none !important; }
       }
 
       /* --- back to top --- */
@@ -994,6 +1046,10 @@ server <- function(input, output, session) {
   
   active_filter <- reactiveVal("All")
   observeEvent(input$filter_category, { active_filter(input$filter_category) })
+  # Going to an entry from Related or from an Ask answer: if a category filter is on,
+  # the entry may not be in the feed at all. Clear it; the browser keeps looking for
+  # the row for a couple of seconds, so it lands once the feed has redrawn.
+  observeEvent(input$jump_to_entry, { if (active_filter() != "All") active_filter("All") })
   
   poll_data <- reactivePoll(4000, session,
                             checkFunc = function() feed_signature(SESSION_DB),
@@ -1329,7 +1385,7 @@ server <- function(input, output, session) {
 
   source_line <- function(src) {
     div(class = "ask-source",
-        span(class = "src-id", title = "find this entry", paste0("#", src$id)),
+        span(class = "src-id", title = "go to this entry", `data-id` = src$id, paste0("#", src$id)),
         span(class = "src-date", src$date),
         span(class = "badge", style = "background: #333; border: 1px solid #555;", src$category),
         span(style = "color: #bbb;", src$content))
@@ -1378,10 +1434,10 @@ server <- function(input, output, session) {
                                          "; lower it with NOTEINATOR_RELATED_MIN if that feels strict.")))
     } else {
       tagList(lapply(result$sources, function(src)
-        div(class = "related-entry",
+        div(class = "related-entry", `data-id` = src$id, title = "go to this entry",
             span(class = "related-score", sprintf("%.2f", src$score)),
             div(span(class = "src-id", style = "color: var(--accent-primary); font-family: monospace;",
-                     paste0("#", src$id)),
+                     `data-id` = src$id, paste0("#", src$id)),
                 span(class = "src-date", style = "color: #888; margin: 0 6px; font-family: monospace;", src$date),
                 span(class = "badge", style = "background: #333; border: 1px solid #555;", src$category)),
             div(style = "color: #ccc; margin-top: 4px;", src$content))))

@@ -314,6 +314,12 @@ so a thought you recorded twice doesn't fill the list with itself. If Related
 feels too strict or too loose, move that number — `--stats` tells you where your
 own notebook sits.
 
+Clicking an entry's number -- in **Related**, or in the sources under an **Ask**
+answer -- goes to that entry in the feed: it turns to the right page, scrolls to
+it and marks it for a few seconds. A category filter or a search that would hide
+it is cleared first, and a recording that produced several entries is found by any
+of their numbers.
+
 ## Watching a recording arrive
 
 The notebook shows a card the moment a recording lands, and moves it along as it
