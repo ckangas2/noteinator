@@ -1,0 +1,14 @@
+[Unit]
+Description=Noteinator literature pass (one run)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Point this at wherever you cloned the repo.
+WorkingDirectory=%h/noteinator
+# Supplies NOTEINATOR_BASE_DIR and the OPENCLAW_GATEWAY_* settings.
+EnvironmentFile=%h/noteinator.env
+Environment=NOTES_DIR=%h/noteinator-data
+# --limit caps the blast radius: a burst of ideas will not queue twenty runs.
+ExecStart=/usr/bin/env python3 lit_worker.py --limit 3

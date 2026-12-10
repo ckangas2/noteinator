@@ -1,0 +1,12 @@
+[Unit]
+Description=Run the Noteinator literature pass periodically
+
+[Timer]
+# Backstop only: scribe triggers the worker on each flagged note, so this just
+# sweeps up anything whose trigger was missed (service restarted mid-run, etc).
+OnBootSec=5min
+OnUnitActiveSec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,17 @@
+[Unit]
+Description=Noteinator voice-to-lab-notebook service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Point this at wherever you cloned the repo.
+WorkingDirectory=%h/noteinator
+EnvironmentFile=%h/noteinator.env
+# Use an absolute path to your venv/conda python if you are not on the system one.
+ExecStart=/usr/bin/env python3 scribe_v12.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

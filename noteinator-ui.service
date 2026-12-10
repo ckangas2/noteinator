@@ -1,0 +1,25 @@
+[Unit]
+Description=Noteinator lab notebook UI (Shiny)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Point this at wherever you cloned the repo.
+WorkingDirectory=%h/noteinator
+# Where lab_notebook.db and processed_audio/ live (same as NOTEINATOR_BASE_DIR).
+Environment=NOTES_DIR=%h/noteinator-data
+
+# Loopback only.
+ExecStart=/usr/bin/env Rscript app.R
+
+# Or, to read the notebook from other machines on your tailnet, comment the line
+# above and uncomment this one. The login shell lets $(tailscale ip -4) resolve at
+# start time, so the tailnet address is never hardcoded:
+#ExecStart=/bin/bash -lc 'NOTEINATOR_UI_HOST=$(tailscale ip -4) exec Rscript app.R'
+
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,48 @@
+# Secrets and local config — the env file holds the upload token
+noteinator.env
+*.env
+!noteinator.env.example
+
+# Data: recordings and the notebook itself
+incoming_audio/
+processed_audio/
+failed_audio/
+*.m4a
+*.wav
+*.mp3
+*.flac
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.bak
+
+# Generated reports and logs
+asr_comparison.md
+*_only.md
+*.log
+
+# Models
+*.nemo
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# R
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+# Notebook attachments (private)
+www/uploads/
