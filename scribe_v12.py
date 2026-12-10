@@ -12,6 +12,7 @@ from pathlib import Path
 
 from asr import load_transcriber
 from extract import llm_extract_notes
+import jobs
 from uploader import start_upload_server
 from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler
@@ -115,10 +116,10 @@ def trigger_lit_worker():
 
 
 # --- THE WRITER ---
-def save_notes(entries, raw_text, recorded_at, audio_file) -> bool:
+def save_notes(entries, raw_text, recorded_at, audio_file, job_id=None) -> bool:
     try:
         conn = sqlite3.connect(DB_FILE)
-        with conn:  # single transaction: all entries or none
+        with conn:  # single transaction: all entries or none, and the job card goes with them
             for note in entries:
                 conn.execute(
                     "INSERT INTO lab_notes (category, content, raw_transcript, recorded_at, "
@@ -127,6 +128,7 @@ def save_notes(entries, raw_text, recorded_at, audio_file) -> bool:
                     (note["category"], note["content"], raw_text, recorded_at, audio_file,
                      1 if note.get("needs_lit_search") else 0, note.get("lit_query")))
                 logger.info(f"[Saved] [{note['category']}] {note['content'][:40]}...")
+            jobs.finish_in(conn, job_id)
         conn.close()
         trigger_lit_worker()     # memory for every note, literature for flagged ones
         return True
@@ -175,6 +177,7 @@ class Worker(threading.Thread):
         self.transcriber = transcriber
         self.q = queue.Queue()
         self.pending = set()
+        self.jobs = {}               # path -> job id, for the notebook's processing cards
         self.lock = threading.Lock()
 
     def enqueue(self, path: Path):
@@ -185,45 +188,60 @@ class Worker(threading.Thread):
             if key in self.pending:
                 return
             self.pending.add(key)
+            self.jobs[key] = jobs.start(DB_FILE, path.name)
         self.q.put(path)
 
     def run(self):
         while True:
             path = self.q.get()
+            key = str(path.resolve())
+            with self.lock:
+                job_id = self.jobs.get(key)
             try:
-                self.process(path)
+                self.process(path, job_id)
+            except Exception as e:
+                logger.error(f"[Processing Error] {path.name}: {e}")
+                jobs.fail(DB_FILE, job_id, "something went wrong; see the scribe log")
             finally:
                 with self.lock:
-                    self.pending.discard(str(path.resolve()))
+                    self.pending.discard(key)
+                    self.jobs.pop(key, None)
 
-    def process(self, path: Path):
+    def process(self, path: Path, job_id=None):
         if not wait_until_stable(path):
             logger.warning(f"[Ear] {path.name} vanished or never finished syncing; skipping")
+            jobs.fail(DB_FILE, job_id, "the file vanished or never finished arriving")
             return
 
         logger.info(f"[Ear] Processing: {path.name}")
         # Phone-side mtime is preserved by Syncthing, so this is ~when you recorded it
         recorded_at = datetime.fromtimestamp(path.stat().st_mtime).astimezone().isoformat(timespec='seconds')
 
+        jobs.set_stage(DB_FILE, job_id, "transcribing")
         try:
             text = self.transcriber.transcribe(path)
         except Exception as e:
             logger.error(f"[Processing Error] {path.name}: {e}")
+            jobs.fail(DB_FILE, job_id, "couldn't transcribe it; the audio is in failed_audio")
             self.move(path, FAILED_FOLDER, "Failed")
             return
 
         if len(text) <= 5:
             logger.warning(f"[Scribe] Audio too short or silent: {path.name}")
+            jobs.fail(DB_FILE, job_id, "too short or silent to transcribe")
             self.move(path, FAILED_FOLDER, "Failed")
             return
 
         logger.info(f"[Scribe] Heard: {text[:60]}...")
+        jobs.set_stage(DB_FILE, job_id, "extracting")
         entries = llm_extract_notes(text)
         archive_path = unique_dest(ARCHIVE_FOLDER, path.name)
 
-        if save_notes(entries, text, recorded_at, archive_path.name):
+        jobs.set_stage(DB_FILE, job_id, "saving")
+        if save_notes(entries, text, recorded_at, archive_path.name, job_id):
             self.move(path, archive_path.parent, "Archive", dest=archive_path)
         else:
+            jobs.fail(DB_FILE, job_id, "couldn't save the notes; the audio is in failed_audio")
             self.move(path, FAILED_FOLDER, "Failed")
 
     @staticmethod
@@ -261,6 +279,7 @@ if __name__ == "__main__":
     for folder in (WATCH_FOLDER, ARCHIVE_FOLDER, FAILED_FOLDER):
         folder.mkdir(parents=True, exist_ok=True)
     init_db()
+    jobs.clear_stale(DB_FILE)     # cards left over from a previous run
 
     logger.info("--- NOTEINATOR V12 ---")
     logger.info(f"Watching: {WATCH_FOLDER}")

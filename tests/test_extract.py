@@ -2,6 +2,7 @@
 
     python3 tests/test_extract.py
 """
+import sealed   # first: keeps this machine's real settings out (see sealed.py)
 import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.dirname(HERE))

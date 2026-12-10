@@ -51,6 +51,8 @@ app.R             the notebook UI: browse, search, tag, edit, play back
 styles.css        styling for the notebook UI
 www/fonts/        the notebook's fonts, served locally, with their licences
 lit_worker.py     literature pass for flagged notes, and the notebook's Redo button
+jobs.py           tracks recordings being processed, so the notebook can show them
+demo.py           builds the demo notebook behind the header's Demo button
 memory.py         embeds entries so they can be searched by meaning, and related entries found
 notebook_query.py what the notebook's Ask box and Related button call
 signoff.py        closes out a day and chains its fingerprint to the day before
@@ -302,6 +304,53 @@ so a thought you recorded twice doesn't fill the list with itself. If Related
 feels too strict or too loose, move that number — `--stats` tells you where your
 own notebook sits.
 
+## Watching a recording arrive
+
+The notebook shows a card the moment a recording lands, and moves it along as it
+goes: **Receive, Transcribe, Extract, Save**, with the time counting up. When the
+notes are saved the card disappears and the entries take its place, highlighted
+for a few seconds.
+
+`jobs.py` keeps the card in a `processing_jobs` table that scribe writes as it
+works. The row is deleted in the same transaction that saves the notes, so you
+never see a card and its finished entries at once, or neither. A recording that
+fails keeps its card for fifteen minutes, saying what went wrong, rather than
+vanishing. If that table is unavailable the recording is still transcribed and
+saved -- showing progress never costs a note.
+
+The notebook polls that small table every 1.5 seconds, separately from the feed,
+so a card changing stage doesn't redraw your entries, scroll position or search.
+
+## Showing it to someone
+
+There's a **Demo** button in the notebook's header. Press it and that browser tab
+switches to a second notebook full of invented entries; your own is untouched and
+still there in any other tab. The header then shows a **Demo** badge, a **Simulate
+a recording** button and a way back.
+
+The demo lives at `?demo=1`, so the two are just different addresses of the same
+notebook: open your own in one tab and the demo in another, and show the demo on a
+projector while your notebook stays private.
+
+**Simulate a recording** walks a pretend recording through all four stages so the
+processing card can be seen doing its thing, then saves notes extracted by your
+local model from a written-out transcript -- only the audio is pretend, which is
+why demo entries have no **Play** button. With no model running it falls back to
+prepared notes rather than showing a failure.
+
+The entries are a protein expression and purification project, written for this
+purpose: nothing in the demo comes from your notebook. `demo.py` only writes to a
+folder it built itself, marked with a `.demo-notebook` file -- it refuses your real
+data folder, and any other notebook it can't vouch for.
+
+```bash
+python demo.py --build      # rebuild the demo entries (the Demo button does this for you)
+python demo.py --where      # which folder it uses, and which is your real one
+python demo.py --run        # optional: serve the demo on its own port instead
+```
+
+Set `NOTEINATOR_DEMO_DIR` to put the demo notebook somewhere else.
+
 ## Seeing what's in there
 
 ```bash
@@ -339,6 +388,9 @@ clips. If it climbs, check the service log.
 | `NOTEINATOR_ENV_FILE` | `~/noteinator.env` | where the worker looks for settings it wasn't started with |
 | `NOTEINATOR_UI_HOST` | `127.0.0.1` | notebook UI bind address; your Tailscale IP to share it |
 | `NOTEINATOR_UI_PORT` | `3848` | notebook UI port |
+| `NOTEINATOR_DEMO_DIR` | `demo-data/` | where the demo notebook lives |
+| `NOTEINATOR_DEMO_PORT` | `3849` | port for `demo.py --run`, if you serve the demo separately |
+| `NOTEINATOR_DEMO_HOST` | `127.0.0.1` | bind address for `demo.py --run` |
 | `OLLAMA_URL` | `http://127.0.0.1:11434/api/generate` | |
 | `OLLAMA_MODEL` | — | required; must match `ollama list` exactly |
 | `OLLAMA_EMBED_MODEL` | `bge-m3` | memory: which model embeds entries; changing it re-embeds everything |
@@ -371,6 +423,9 @@ queries and literature), keyed to the recording's first entry; `entry_history`
 keeps earlier transcripts from edits. `note_embeddings` holds one vector per
 entry with the model and a hash of the text it came from, which is how edits and
 a changed model get noticed; deleting it just means a re-run of `--backfill`.
+
+`processing_jobs` holds the recordings currently being processed, one row each,
+deleted as the notes are saved.
 
 `recorded_at` and `audio_file` get added to older databases automatically on first run.
 Use `recorded_at` for anything time-based; `timestamp` is processing time in UTC and will

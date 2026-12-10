@@ -6,6 +6,7 @@ Face lays it out. Standard library only.
 
     python3 tests/test_asr_local.py
 """
+import sealed   # first: keeps this machine's real settings out (see sealed.py)
 import importlib, os, sys, tempfile, types
 from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))

@@ -30,14 +30,62 @@ if (dir.exists(AUDIO_DIR)) addResourcePath("audio", AUDIO_DIR)
 # does: through a login shell, detached, logging next to the database. The worker
 # reads what it needs from ~/noteinator.env, so this app needs no secrets.
 LIT_WORKER <- normalizePath("lit_worker.py", mustWork = FALSE)
-start_lit_worker <- function() {
+start_lit_worker <- function(db = DB_PATH) {
   if (!file.exists(LIT_WORKER)) return(FALSE)
-  db_path  <- normalizePath(DB_PATH)
+  db_path  <- normalizePath(db)
   log_path <- file.path(dirname(db_path), "lit_worker.log")
   cmd <- paste("python3", shQuote(LIT_WORKER), "--db", shQuote(db_path), "--limit 3",
                ">>", shQuote(log_path), "2>&1")
   system2("/bin/bash", c("-lc", shQuote(cmd)), wait = FALSE, stdout = FALSE, stderr = FALSE)
   TRUE
+}
+
+# --- DEMO MODE ---
+# The demo is a second database of invented entries, built by demo.py, that this same
+# notebook can show instead of yours. It's per browser tab: ?demo=1 in the address
+# means this tab reads the demo notebook, so you can have your own open in another tab
+# and switch back by closing it. Nothing about the real notebook changes.
+DEMO_SCRIPT <- normalizePath("demo.py", mustWork = FALSE)
+DEMO_DIR <- Sys.getenv("NOTEINATOR_DEMO_DIR", file.path(dirname(DEMO_SCRIPT), "demo-data"))
+DEMO_DB <- file.path(DEMO_DIR, "lab_notebook.db")
+
+# Which notebook this tab is looking at. Kept small and pure so it can be checked
+# directly: tests/check_session_db.R runs it over the cases that matter.
+session_db <- function(url_search, demo_db = DEMO_DB, real_db = DB_PATH) {
+  wants_demo <- grepl("(^|[?&])demo=1($|&)", url_search %||% "")
+  if (wants_demo && file.exists(demo_db)) demo_db else real_db
+}
+`%||%` <- function(a, b) if (is.null(a)) b else a
+
+# Build the demo notebook if it isn't there yet. Pure Python and quick, so it's worth
+# waiting for; returns "" or the reason it couldn't.
+build_demo <- function() {
+  if (file.exists(DEMO_DB)) return("")
+  if (!file.exists(DEMO_SCRIPT)) return("demo.py isn't next to app.R.")
+  out <- suppressWarnings(system2("/bin/bash",
+    c("-lc", shQuote(paste("python3", shQuote(DEMO_SCRIPT), "--build", "--dir", shQuote(DEMO_DIR)))),
+    stdout = TRUE, stderr = TRUE))
+  if (!is.null(attr(out, "status")) || !file.exists(DEMO_DB))
+    return(paste("Couldn't build the demo notebook:", paste(utils::tail(out, 2), collapse = " ")))
+  ""
+}
+
+# Returns "" when the recording was started, or a sentence saying why it wasn't.
+# demo.py --check answers that in an instant; the recording itself takes several
+# seconds, so it runs detached and the card shows its progress.
+start_demo_recording <- function(db) {
+  if (!file.exists(DEMO_SCRIPT)) return("demo.py isn't next to app.R.")
+  folder <- dirname(normalizePath(db))
+  log_path <- file.path(folder, "demo.log")
+  check <- suppressWarnings(system2("/bin/bash",
+    c("-lc", shQuote(paste("python3", shQuote(DEMO_SCRIPT), "--check", "--dir", shQuote(folder)))),
+    stdout = TRUE, stderr = TRUE))
+  if (!identical(attr(check, "status"), NULL))
+    return(paste(utils::tail(check, 2), collapse = " "))
+  cmd <- paste("python3", shQuote(DEMO_SCRIPT), "--simulate", "--dir", shQuote(folder),
+               ">>", shQuote(log_path), "2>&1")
+  system2("/bin/bash", c("-lc", shQuote(cmd)), wait = FALSE, stdout = FALSE, stderr = FALSE)
+  ""
 }
 
 # --- MARKDOWN FROM MODELS AND AGENTS ---
@@ -67,8 +115,8 @@ safe_markdown <- function(md) {
 # "ask" calls the LLM and can take a minute, so it's started and polled.
 NOTEBOOK_QUERY <- normalizePath("notebook_query.py", mustWork = FALSE)
 
-query_cmd <- function(args, out) {
-  paste("python3", shQuote(NOTEBOOK_QUERY), "--db", shQuote(normalizePath(DB_PATH)),
+query_cmd <- function(args, out, db = DB_PATH) {
+  paste("python3", shQuote(NOTEBOOK_QUERY), "--db", shQuote(normalizePath(db)),
         paste(args, collapse = " "), "--out", shQuote(out))
 }
 
@@ -78,21 +126,21 @@ read_query_result <- function(path) {
 }
 
 # Start one in the background; returns the file to watch for, or NULL.
-start_query <- function(args) {
+start_query <- function(args, db = DB_PATH) {
   if (!file.exists(NOTEBOOK_QUERY)) return(NULL)
   out <- tempfile("noteinator-query-", fileext = ".json")
-  system2("/bin/bash", c("-lc", shQuote(query_cmd(args, out))),
+  system2("/bin/bash", c("-lc", shQuote(query_cmd(args, out, db))),
           wait = FALSE, stdout = FALSE, stderr = FALSE)
   out
 }
 
 # Run one and wait. For "related" only -- never for anything that calls the LLM.
-run_query <- function(args, timeout = 45) {
+run_query <- function(args, timeout = 45, db = DB_PATH) {
   if (!file.exists(NOTEBOOK_QUERY))
     return(list(ok = FALSE, error = "notebook_query.py isn't next to app.R"))
   out <- tempfile("noteinator-query-", fileext = ".json")
   on.exit(unlink(out), add = TRUE)
-  system2("/bin/bash", c("-lc", shQuote(query_cmd(args, out))),
+  system2("/bin/bash", c("-lc", shQuote(query_cmd(args, out, db))),
           wait = TRUE, stdout = FALSE, stderr = FALSE, timeout = timeout)
   if (!file.exists(out)) return(list(ok = FALSE, error = "the search didn't finish"))
   res <- read_query_result(out)
@@ -119,14 +167,14 @@ FEED_SIGNATURE_SQL <- "
       || '|' || (SELECT COUNT(*) FROM entry_history)
       || '|' || (SELECT COUNT(*) FROM extraction_history)"
 
-feed_signature <- function() {
-  if (!file.exists(DB_PATH)) return(NULL)
+feed_signature <- function(db = DB_PATH) {
+  if (!file.exists(db)) return(NULL)
   tryCatch({
-    con <- dbConnect(SQLite(), DB_PATH)
+    con <- dbConnect(SQLite(), db)
     on.exit(dbDisconnect(con))
     dbGetQuery(con, FEED_SIGNATURE_SQL)[[1]]
   }, error = function(e) {
-    fi <- file.info(DB_PATH)          # fall back to the old behaviour rather than freeze
+    fi <- file.info(db)               # fall back to the old behaviour rather than freeze
     paste(fi$mtime, fi$size)
   })
 }
@@ -167,6 +215,8 @@ tryCatch({
   dbExecute(con, "CREATE TABLE IF NOT EXISTS note_literature (lit_id INTEGER PRIMARY KEY AUTOINCREMENT, parent_id INTEGER NOT NULL UNIQUE, category TEXT, query TEXT, response TEXT, agent TEXT, status TEXT, attempts INTEGER DEFAULT 0, ran_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
   # What a Redo replaced (written by lit_worker.py); shown under Versions.
   dbExecute(con, "CREATE TABLE IF NOT EXISTS extraction_history (archive_id INTEGER PRIMARY KEY AUTOINCREMENT, anchor_id INTEGER, redo_request TEXT, note_id INTEGER, category TEXT, content TEXT, lit_query TEXT, lit_response TEXT, lit_agent TEXT, lit_ran_at TEXT, raw_transcript TEXT, archived_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+  # Recordings in progress (written by scribe through jobs.py); shown as cards.
+  dbExecute(con, "CREATE TABLE IF NOT EXISTS processing_jobs (job_id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT, stage TEXT, received_at TEXT, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, detail TEXT)")
 }, finally = { dbDisconnect(con) })
 
 # --- UI ---
@@ -276,6 +326,21 @@ ui <- tagList(
         $('.top-dock').toggleClass('is-floating', y > 8);
       };
       $(window).on('scroll', onScroll); onScroll();
+    });
+
+    // Processing cards: count up from when the recording arrived. Ticks every second,
+    // and at once whenever the cards are redrawn, so the time is never blank.
+    function tickJobs() {
+      $('.job-elapsed[data-since]').each(function() {
+        var since = Date.parse($(this).attr('data-since'));
+        if (isNaN(since)) return;
+        var s = Math.max(0, Math.round((Date.now() - since) / 1000));
+        $(this).text(s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + (s % 60) + 's');
+      });
+    }
+    setInterval(tickJobs, 1000);
+    $(document).on('shiny:value', function(e) {
+      if (e.name === 'processing_cards') setTimeout(tickJobs, 0);
     });
 
     // The audio player is built when Play is pressed, then starts.
@@ -733,6 +798,65 @@ ui <- tagList(
         float: none !important; text-align: center !important; padding: 14px 0 0 !important;
       }
 
+      /* --- demo mode --- */
+      #app_container .demo-controls { display: inline-flex; align-items: center; gap: 10px; }
+      #app_container .demo-badge {
+        align-self: center; padding: 3px 10px; border-radius: 999px; font-size: 0.72rem;
+        letter-spacing: 0.04em; color: #06181b; background: var(--accent-primary); font-weight: 700;
+      }
+      #app_container .demo-btn {
+        align-self: center; background: none; border: 1px solid var(--line); color: var(--soft);
+        border-radius: 999px; padding: 5px 14px; font-size: 0.82rem; cursor: pointer;
+      }
+      #app_container .demo-btn:hover { border-color: var(--accent-primary); color: var(--accent-primary); }
+
+      /* --- recordings in progress: the same card shape as an entry --- */
+      #app_container .processing-area { width: 100%; max-width: 1040px; box-sizing: border-box; }
+      #app_container .job-card {
+        display: grid; grid-template-columns: 124px minmax(0, 1fr) 190px; column-gap: 22px;
+        padding: 18px 20px 16px; margin: 0 0 10px; border-radius: 10px; box-sizing: border-box;
+        background: var(--raise); border: 1px solid rgba(0, 188, 212, 0.45);
+        animation: job-breathe 2.4s ease-in-out infinite;
+      }
+      #app_container .job-card.failed { border-color: rgba(255, 82, 82, 0.45); animation: none; }
+      @keyframes job-breathe {
+        0%, 100% { box-shadow: 0 0 0 0 rgba(0, 188, 212, 0); }
+        50% { box-shadow: 0 0 0 3px rgba(0, 188, 212, 0.12); }
+      }
+      #app_container .job-when { color: var(--muted); font-size: 0.8rem; line-height: 1.5;
+                                 font-variant-numeric: tabular-nums; padding-top: 4px; }
+      #app_container .job-elapsed { color: var(--accent-primary); }
+      #app_container .job-title { font-family: 'Bitter', Georgia, serif; font-size: 1.07rem; color: var(--ink); }
+      #app_container .job-card.failed .job-title { color: #ff8a80; }
+      #app_container .job-steps { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 8px; }
+      #app_container .job-step { display: inline-flex; align-items: center; gap: 7px;
+                                 font-size: 0.8rem; color: var(--faint); }
+      #app_container .job-dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid #4A5058; }
+      #app_container .job-step.done { color: var(--soft); }
+      #app_container .job-step.done .job-dot { background: var(--accent-primary); border-color: var(--accent-primary); }
+      #app_container .job-step.active { color: var(--ink); }
+      #app_container .job-step.active .job-dot {
+        border-color: var(--accent-primary); background: rgba(0, 188, 212, 0.35);
+        animation: job-pulse 1.1s ease-in-out infinite;
+      }
+      @keyframes job-pulse { 50% { background: var(--accent-primary); transform: scale(1.25); } }
+      #app_container .job-status { font-size: 0.86rem; color: var(--soft); }
+      #app_container .job-ellipsis::after { content: '\\2026'; }
+      #app_container .job-source { color: var(--faint); font-size: 0.76rem; padding-top: 4px;
+                                   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #app_container tr:has(.just-arrived) { animation: just-arrived 4s ease-out 1; }
+      @keyframes just-arrived {
+        0%, 30% { border-color: var(--accent-primary); box-shadow: 0 0 0 3px rgba(0, 188, 212, 0.18); }
+        100% { border-color: var(--line); box-shadow: none; }
+      }
+      @media (max-width: 640px) {
+        #app_container .job-card { grid-template-columns: minmax(0, 1fr); row-gap: 8px; padding: 14px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #app_container .job-card, #app_container .job-step.active .job-dot,
+        #app_container tr:has(.just-arrived) { animation: none !important; }
+      }
+
       /* --- back to top --- */
       #back_to_top {
         position: fixed; right: 22px; bottom: 22px; z-index: 950; width: 44px; height: 44px;
@@ -776,6 +900,9 @@ ui <- tagList(
     div(class = "top-dock",
     div(class = "hud-bar",
         h4("Lab notebook", class = "hud-title"),
+        # Drawn per browser tab by the server: whether this tab is showing the demo is
+        # only known once the tab connects, and this page layout is built before that.
+        uiOutput("demo_controls", inline = TRUE, class = "demo-controls"),
         div(class = "hud-stats",
             div(class = "stat-pill", bsicons::bs_icon("journal-text"), textOutput("stat_total", inline = TRUE)),
             div(class = "stat-pill", bsicons::bs_icon("clock-history"), textOutput("stat_last", inline = TRUE))),
@@ -790,6 +917,8 @@ ui <- tagList(
         uiOutput("ask_result")
     )
     ),
+
+    uiOutput("processing_cards", class = "processing-area"),
 
     div(class = "notebook-card", style = "width: 100%;",
         DTOutput("table_notes")
@@ -822,14 +951,19 @@ ui <- tagList(
 
 # --- SERVER ---
 server <- function(input, output, session) {
+  # Which notebook this tab shows: yours, or the demo. Decided once, from the URL, so
+  # every query below is a plain value rather than something that can change mid-flight.
+  SESSION_DB <- session_db(isolate(session$clientData$url_search))
+  IN_DEMO <- identical(normalizePath(SESSION_DB, mustWork = FALSE),
+                       normalizePath(DEMO_DB, mustWork = FALSE))
   
   active_filter <- reactiveVal("All")
   observeEvent(input$filter_category, { active_filter(input$filter_category) })
   
   poll_data <- reactivePoll(4000, session,
-                            checkFunc = feed_signature,
+                            checkFunc = function() feed_signature(SESSION_DB),
                             valueFunc = function() {
-                              con <- dbConnect(SQLite(), DB_PATH)
+                              con <- dbConnect(SQLite(), SESSION_DB)
                               on.exit(dbDisconnect(con))
                               tryCatch({
                                 query <- "
@@ -939,6 +1073,86 @@ server <- function(input, output, session) {
                             }
   )
   
+  output$demo_controls <- renderUI({
+    if (IN_DEMO) tagList(
+      span(class = "demo-badge", "Demo"),
+      actionButton("demo_record", "Simulate a recording", class = "btn demo-btn"),
+      actionButton("demo_leave", "Back to my notebook", class = "btn demo-btn"))
+    else actionButton("demo_enter", "Demo", class = "btn demo-btn",
+                      title = "A notebook of invented entries, for showing someone")
+  })
+
+  observeEvent(input$demo_enter, {
+    problem <- build_demo()
+    if (nzchar(problem)) { showNotification(problem, type = "error", duration = 10); return() }
+    updateQueryString("?demo=1", mode = "push")
+    session$reload()
+  })
+
+  observeEvent(input$demo_leave, {
+    updateQueryString("?", mode = "push")
+    session$reload()
+  })
+
+  observeEvent(input$demo_record, {
+    problem <- start_demo_recording(SESSION_DB)
+    if (nzchar(problem)) showNotification(problem, type = "error", duration = 10)
+    else showNotification("A recording is coming in\u2026", duration = 4)
+  })
+
+  # --- RECORDINGS IN PROGRESS --------------------------------------------------------
+  # A small table, polled on its own every 1.5 s, so a card moving from one stage to
+  # the next redraws only the cards -- never the feed, your scroll or your search.
+  # Failed cards stay 15 minutes, matching jobs.py, then drop out by themselves.
+  JOBS_VISIBLE <- "stage != 'failed' OR updated_at > datetime('now', '-15 minutes')"
+  jobs_data <- reactivePoll(1500, session,
+    checkFunc = function() {
+      tryCatch({
+        con <- dbConnect(SQLite(), SESSION_DB); on.exit(dbDisconnect(con))
+        dbGetQuery(con, paste("SELECT COUNT(*) || ':' || COALESCE(GROUP_CONCAT(job_id || stage), '')",
+                              "FROM processing_jobs WHERE", JOBS_VISIBLE))[[1]]
+      }, error = function(e) "")
+    },
+    valueFunc = function() {
+      tryCatch({
+        con <- dbConnect(SQLite(), SESSION_DB); on.exit(dbDisconnect(con))
+        dbGetQuery(con, paste("SELECT job_id, source, stage, received_at, detail FROM processing_jobs",
+                              "WHERE", JOBS_VISIBLE, "ORDER BY job_id DESC"))
+      }, error = function(e) data.frame())
+    })
+
+  JOB_STEPS <- c(receiving = "Receive", transcribing = "Transcribe", extracting = "Extract", saving = "Save")
+  JOB_STATUS <- c(receiving = "Receiving the audio", transcribing = "Transcribing",
+                  extracting = "Pulling out the notes", saving = "Saving")
+
+  output$processing_cards <- renderUI({
+    jobs <- jobs_data()
+    if (is.null(jobs) || nrow(jobs) == 0) return(NULL)
+    lapply(seq_len(nrow(jobs)), function(i) {
+      stage <- jobs$stage[i]
+      failed <- identical(stage, "failed")
+      at <- match(stage, names(JOB_STEPS))
+      steps <- lapply(seq_along(JOB_STEPS), function(k) {
+        state <- if (failed) "todo" else if (k < at) "done" else if (k == at) "active" else "todo"
+        span(class = paste("job-step", state), span(class = "job-dot"), JOB_STEPS[[k]])
+      })
+      div(class = paste("job-card", if (failed) "failed"),
+          div(class = "job-when",
+              div(substr(sub("T", " ", jobs$received_at[i]), 12, 16)),
+              if (!failed) div(class = "job-elapsed", `data-since` = jobs$received_at[i], "")),
+          div(class = "job-main",
+              div(class = "job-title", if (failed) "Couldn't process a recording" else "New recording"),
+              if (failed) div(class = "job-status", jobs$detail[i])
+              else tagList(div(class = "job-steps", steps),
+                           div(class = "job-status", JOB_STATUS[[stage]], span(class = "job-ellipsis")))),
+          div(class = "job-source", jobs$source[i]))
+    })
+  })
+
+  # New entries get a brief highlight the first time they're drawn, so a card
+  # turning into an entry reads as one thing. Nothing is highlighted on first load.
+  seen_max_id <- reactiveVal(NA_integer_)
+
   output$stat_total <- renderText({ nrow(poll_data()) })
   output$stat_last <- renderText({ df <- poll_data(); if(nrow(df) > 0) paste0(round(difftime(Sys.time(), df$effective_time[1], units="hours"), 1), "h ago") else "N/A" })
   
@@ -976,6 +1190,13 @@ server <- function(input, output, session) {
     if (filter_val != "All") { df <- df %>% filter(grepl(filter_val, categories_str)) }
     # Plain vectors, not df[i, ]: slicing a tibble one row at a time was the slowest
     # thing on the page, and it ran on every redraw and every filter click.
+    last_seen <- isolate(seen_max_id())
+    if (!is.na(last_seen)) {
+      fresh <- df$id > last_seen
+      df$display[fresh] <- sub("<div class='entry-container'>", "<div class='entry-container just-arrived'>",
+                               df$display[fresh], fixed = TRUE)
+    }
+    if (nrow(df) > 0) isolate(seen_max_id(max(c(last_seen, df$id), na.rm = TRUE)))
     note_ids <- df$id; note_tags <- df$manual_note
     df$note_render <- map_chr(seq_len(nrow(df)), function(i) {
       row <- list(id = note_ids[i], manual_note = note_tags[i])
@@ -1001,10 +1222,10 @@ server <- function(input, output, session) {
   })
   
   observeEvent(input$action_add_attachment, { session$userData$attach_parent_id <- input$action_add_attachment; showModal(modalDialog(title = "Attach Image", fileInput("upload_file", "Choose Image/PDF", accept = c("image/*", ".pdf")), footer = modalButton("Close"), size = "m", easyClose = TRUE)) })
-  observeEvent(input$upload_file, { req(input$upload_file, session$userData$attach_parent_id); ext <- tools::file_ext(input$upload_file$name); new_filename <- paste0("img_", format(Sys.time(), "%Y%m%d_%H%M%S_"), UUIDgenerate(TRUE), ".", ext); target_path <- file.path(UPLOAD_DIR, new_filename); file.copy(input$upload_file$datapath, target_path); con <- dbConnect(SQLite(), DB_PATH); dbExecute(con, "INSERT INTO entry_attachments (parent_id, filename) VALUES (?, ?)", list(session$userData$attach_parent_id, new_filename)); dbDisconnect(con); removeModal(); showNotification("Attachment Added", type = "message") })
+  observeEvent(input$upload_file, { req(input$upload_file, session$userData$attach_parent_id); ext <- tools::file_ext(input$upload_file$name); new_filename <- paste0("img_", format(Sys.time(), "%Y%m%d_%H%M%S_"), UUIDgenerate(TRUE), ".", ext); target_path <- file.path(UPLOAD_DIR, new_filename); file.copy(input$upload_file$datapath, target_path); con <- dbConnect(SQLite(), SESSION_DB); dbExecute(con, "INSERT INTO entry_attachments (parent_id, filename) VALUES (?, ?)", list(session$userData$attach_parent_id, new_filename)); dbDisconnect(con); removeModal(); showNotification("Attachment Added", type = "message") })
   observeEvent(input$trigger_inline_edit, { data <- input$trigger_inline_edit; session$userData$editing_entry_ids <- data$ids; updateTextAreaInput(session, "entry_text_input", value = data$content) })
   
-  observeEvent(input$save_entry_inline, { req(session$userData$editing_entry_ids); new_text <- trimws(input$entry_text_input); ids_str <- as.character(session$userData$editing_entry_ids); ids_vec <- strsplit(ids_str, ",")[[1]]; anchor_id <- as.integer(ids_vec[1]); ids_sql <- paste(as.integer(ids_vec), collapse = ","); con <- dbConnect(SQLite(), DB_PATH); tryCatch({ sig_row <- dbGetQuery(con, paste0("SELECT raw_transcript FROM lab_notes WHERE id = ", anchor_id)); old_text <- if(nrow(sig_row) > 0) sig_row$raw_transcript[1] else ""; if(new_text == old_text) { shinyjs::runjs("$('#floating_entry_editor').hide();"); showNotification("No changes made", type = "warning", duration = 2) } else { dbBegin(con); if(nrow(sig_row) > 0) { dbExecute(con, "INSERT INTO entry_history (parent_id, old_transcript) VALUES (?, ?)", list(anchor_id, old_text)); dbExecute(con, sprintf("UPDATE lab_notes SET raw_transcript = ? WHERE id IN (%s)", ids_sql), list(new_text)); dbCommit(con); showNotification("Transcript saved. Press Redo to rebuild its notes and literature from it.", type = "message", duration = 4); shinyjs::runjs("$('#floating_entry_editor').hide();") } } }, error = function(e) { dbRollback(con); print(e) }, finally = { dbDisconnect(con) }) })
+  observeEvent(input$save_entry_inline, { req(session$userData$editing_entry_ids); new_text <- trimws(input$entry_text_input); ids_str <- as.character(session$userData$editing_entry_ids); ids_vec <- strsplit(ids_str, ",")[[1]]; anchor_id <- as.integer(ids_vec[1]); ids_sql <- paste(as.integer(ids_vec), collapse = ","); con <- dbConnect(SQLite(), SESSION_DB); tryCatch({ sig_row <- dbGetQuery(con, paste0("SELECT raw_transcript FROM lab_notes WHERE id = ", anchor_id)); old_text <- if(nrow(sig_row) > 0) sig_row$raw_transcript[1] else ""; if(new_text == old_text) { shinyjs::runjs("$('#floating_entry_editor').hide();"); showNotification("No changes made", type = "warning", duration = 2) } else { dbBegin(con); if(nrow(sig_row) > 0) { dbExecute(con, "INSERT INTO entry_history (parent_id, old_transcript) VALUES (?, ?)", list(anchor_id, old_text)); dbExecute(con, sprintf("UPDATE lab_notes SET raw_transcript = ? WHERE id IN (%s)", ids_sql), list(new_text)); dbCommit(con); showNotification("Transcript saved. Press Redo to rebuild its notes and literature from it.", type = "message", duration = 4); shinyjs::runjs("$('#floating_entry_editor').hide();") } } }, error = function(e) { dbRollback(con); print(e) }, finally = { dbDisconnect(con) }) })
   observeEvent(input$action_redo, {
     session$userData$redo_ids <- input$action_redo
     showModal(modalDialog(
@@ -1016,11 +1237,11 @@ server <- function(input, output, session) {
   observeEvent(input$confirm_redo, {
     req(session$userData$redo_ids)
     ids_sql <- paste(as.integer(strsplit(as.character(session$userData$redo_ids), ",")[[1]]), collapse = ",")
-    con <- dbConnect(SQLite(), DB_PATH)
+    con <- dbConnect(SQLite(), SESSION_DB)
     tryCatch(dbExecute(con, sprintf("UPDATE lab_notes SET redo_request = ?, redo_requested_at = CURRENT_TIMESTAMP WHERE id IN (%s) AND deleted_at IS NULL", ids_sql), list(UUIDgenerate())),
              finally = dbDisconnect(con))
     removeModal()
-    if (start_lit_worker()) {
+    if (start_lit_worker(SESSION_DB)) {
       showNotification("Redo started. The entry updates when it's done, usually within a few minutes.", type = "message", duration = 5)
     } else {
       showNotification("Redo queued, but lit_worker.py wasn't found next to app.R. It will run with the next literature pass.", type = "warning", duration = 8)
@@ -1033,7 +1254,7 @@ server <- function(input, output, session) {
   observeEvent(input$ask_go, {
     question <- trimws(if (is.null(input$ask_question)) "" else input$ask_question)
     if (!nzchar(question)) return()
-    path <- start_query(c("--mode ask", "--question", shQuote(question), "-k 8"))
+    path <- start_query(c("--mode ask", "--question", shQuote(question), "-k 8"), db = SESSION_DB)
     if (is.null(path)) {
       ask_state(list(status = "error", question = question,
                      error = "notebook_query.py isn't next to app.R, so the notebook can't ask anything."))
@@ -1108,7 +1329,7 @@ server <- function(input, output, session) {
   # --- RELATED ENTRIES -----------------------------------------------------------
   observeEvent(input$action_related, {
     anchor <- as.integer(input$action_related)
-    result <- run_query(c("--mode related", "--id", anchor, "-k 6"))
+    result <- run_query(c("--mode related", "--id", anchor, "-k 6"), db = SESSION_DB)
     body <- if (!isTRUE(result$ok)) {
       div(class = "ask-error", if (is.null(result$error)) "The search failed." else result$error)
     } else if (!length(result$sources)) {
@@ -1132,11 +1353,11 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$action_delete_entry, { session$userData$delete_ids <- input$action_delete_entry; showModal(modalDialog(title = "Confirm Deletion", "Are you sure you want to delete this entry? This acts as a soft delete.", footer = tagList(modalButton("Cancel"), actionButton("confirm_delete", "Delete", class = "btn-danger")), size = "s")) })
-  observeEvent(input$confirm_delete, { req(session$userData$delete_ids); ids_str <- as.character(session$userData$delete_ids); ids_sql <- paste(as.integer(strsplit(ids_str, ",")[[1]]), collapse = ","); con <- dbConnect(SQLite(), DB_PATH); tryCatch({ dbExecute(con, sprintf("UPDATE lab_notes SET deleted_at = CURRENT_TIMESTAMP WHERE id IN (%s)", ids_sql)); showNotification("Entry Deleted", type = "warning") }, finally = { dbDisconnect(con) }); removeModal() })
+  observeEvent(input$confirm_delete, { req(session$userData$delete_ids); ids_str <- as.character(session$userData$delete_ids); ids_sql <- paste(as.integer(strsplit(ids_str, ",")[[1]]), collapse = ","); con <- dbConnect(SQLite(), SESSION_DB); tryCatch({ dbExecute(con, sprintf("UPDATE lab_notes SET deleted_at = CURRENT_TIMESTAMP WHERE id IN (%s)", ids_sql)); showNotification("Entry Deleted", type = "warning") }, finally = { dbDisconnect(con) }); removeModal() })
   # Versions: earlier transcripts (from edits), then what each Redo replaced.
   observeEvent(input$action_view_history, {
     target_id <- as.integer(input$action_view_history)
-    con <- dbConnect(SQLite(), DB_PATH)
+    con <- dbConnect(SQLite(), SESSION_DB)
     tryCatch({
       transcripts <- dbGetQuery(con, "SELECT archived_at, old_transcript FROM entry_history WHERE parent_id = ? ORDER BY archived_at DESC", list(target_id))
       extractions <- dbGetQuery(con, "SELECT redo_request, archived_at, category, content, lit_query, lit_response FROM extraction_history WHERE anchor_id = ? ORDER BY archived_at DESC, archive_id", list(target_id))
@@ -1173,7 +1394,7 @@ server <- function(input, output, session) {
   })
   observeEvent(input$action_view_lit, {
     ids_sql <- paste(as.integer(strsplit(as.character(input$action_view_lit), ",")[[1]]), collapse = ",")
-    con <- dbConnect(SQLite(), DB_PATH)
+    con <- dbConnect(SQLite(), SESSION_DB)
     lit <- tryCatch(
       dbGetQuery(con, sprintf("SELECT category, query, response, agent, ran_at FROM note_literature WHERE parent_id IN (%s) AND status = 'ok' ORDER BY lit_id", ids_sql)),
       error = function(e) data.frame())
@@ -1205,7 +1426,7 @@ server <- function(input, output, session) {
   observeEvent(input$note_action_new, { target_id <- input$note_action_new$db_id; df <- poll_data(); session$userData$edit_id <- target_id; history <- get_all_tags(df); updateSelectizeInput(session, "quick_note_input", choices = history, selected = NULL, server = TRUE); runjs("$('#quick_note_input').selectize()[0].selectize.focus();") })
   observeEvent(input$note_action_edit, { target_id <- input$note_action_edit; df <- poll_data(); target_row <- df %>% filter(id == target_id) %>% slice(1); session$userData$edit_id <- target_id; history <- get_all_tags(df); current_tags <- trimws(strsplit(target_row$manual_note, ";")[[1]]); updateSelectizeInput(session, "quick_note_input", choices = history, selected = current_tags, server = TRUE); runjs("$('#quick_note_input').selectize()[0].selectize.focus();") })
   observeEvent(input$note_action_append, { target_id <- input$note_action_append; df <- poll_data(); target_row <- df %>% filter(id == target_id) %>% slice(1); session$userData$edit_id <- target_id; history <- get_all_tags(df); current_tags <- trimws(strsplit(target_row$manual_note, ";")[[1]]); updateSelectizeInput(session, "quick_note_input", choices = history, selected = current_tags, server = TRUE); runjs("$('#quick_note_input').selectize()[0].selectize.focus();") })
-  observeEvent(input$save_quick_note, { req(session$userData$edit_id); new_tags_vec <- input$quick_note_input; new_text <- paste(new_tags_vec, collapse = ";"); con <- dbConnect(SQLite(), DB_PATH); dbExecute(con, "UPDATE lab_notes SET manual_note = ? WHERE id = ?", list(new_text, session$userData$edit_id)); dbDisconnect(con); shinyjs::hide("floating_editor"); showNotification("Tags Updated", type = "message", duration = 1) })
+  observeEvent(input$save_quick_note, { req(session$userData$edit_id); new_tags_vec <- input$quick_note_input; new_text <- paste(new_tags_vec, collapse = ";"); con <- dbConnect(SQLite(), SESSION_DB); dbExecute(con, "UPDATE lab_notes SET manual_note = ? WHERE id = ?", list(new_text, session$userData$edit_id)); dbDisconnect(con); shinyjs::hide("floating_editor"); showNotification("Tags Updated", type = "message", duration = 1) })
 }
 
 # --- LAUNCH ---

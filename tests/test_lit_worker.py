@@ -6,6 +6,7 @@ Nothing real is touched. Standard library only.
 
     python3 tests/test_lit_worker.py
 """
+import sealed   # first: keeps this machine's real settings out (see sealed.py)
 import os, sqlite3, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -49,7 +50,10 @@ def request(c, ids, req="req-0001"):
 
 def worker(d, db, *extra, env_extra=None, wait=True):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("OLLAMA", "OPENCLAW", "NOTES_DIR", "NOTEINATOR"))}
-    env.update(HOME=d, NOTEINATOR_ENV_FILE=os.path.join(d, "noteinator.env"), **(env_extra or {}))
+    env_file = os.path.join(d, "noteinator.env")
+    if not os.path.exists(env_file):
+        open(env_file, "w").close()     # an empty file stops the search before a real one (see sealed.py)
+    env.update(HOME=d, NOTEINATOR_ENV_FILE=env_file, **(env_extra or {}))
     cmd = [sys.executable, os.path.join(REPO, "lit_worker.py"), "--db", db, "--limit", "3", *extra]
     if not wait: return subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     return subprocess.run(cmd, env=env, capture_output=True, text=True)
@@ -64,7 +68,7 @@ reset(entries=[E("Idea", "robotic pipettor calibration drift", "robotic pipettor
                E("Idea", "log the calibration each run", "pipettor calibration logging")])
 d, db, c = fresh()
 note(c, 911, "set up the robotic pipettor", tags="automation;big idea"); note(c, 912, "set up the robotic pipettor")
-c.execute("INSERT INTO entry_history (parent_id, old_transcript) VALUES (911, 'make an aqualitic virus')")
+c.execute("INSERT INTO entry_history (parent_id, old_transcript) VALUES (911, 'set up the robotic pipe header')")
 c.execute("INSERT INTO entry_attachments (parent_id, filename) VALUES (911, 'gel.png')")
 c.execute("INSERT INTO note_literature (parent_id,category,query,response,agent,status,attempts) "
           "VALUES (911,'Idea','acoustic pipettor','old answer','grounded-pig','ok',1)")

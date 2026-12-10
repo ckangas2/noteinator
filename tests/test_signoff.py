@@ -4,6 +4,7 @@ The notebook contents here are invented. Standard library only.
 
     python3 tests/test_signoff.py
 """
+import sealed   # first: keeps this machine's real settings out (see sealed.py)
 import os, sqlite3, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -113,7 +114,7 @@ st = signoff.sign_day(c3, "2026-03-02", force=True)
 check("re-signing takes it in", st["unchanged"] and st["signed_entry_ids"] == [1, 2, 9])
 
 # --- the command line ------------------------------------------------------------------------
-env = {**os.environ, "HOME": d3, "NOTEINATOR_ENV_FILE": "/nonexistent"}
+env = {**os.environ, "HOME": d3, "NOTEINATOR_ENV_FILE": sealed.ENV_FILE}
 def run(*a):
     return subprocess.run([sys.executable, os.path.join(REPO, "signoff.py"), "--db", db3, *a],
                           capture_output=True, text=True, env=env)

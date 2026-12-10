@@ -5,6 +5,7 @@ Standard library only.
 
     python3 tests/test_notebook_query.py
 """
+import sealed   # first: keeps this machine's real settings out (see sealed.py)
 import json, os, sqlite3, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -39,7 +40,7 @@ def run(db, *args, env_extra=None):
     """Run it the way the notebook will, and read back what it wrote."""
     out = os.path.join(os.path.dirname(db), "result.json")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("OLLAMA", "OPENCLAW", "NOTEINATOR"))}
-    env.update(HOME=os.path.dirname(db), NOTEINATOR_ENV_FILE="/nonexistent",
+    env.update(HOME=os.path.dirname(db), NOTEINATOR_ENV_FILE=sealed.ENV_FILE,
                OLLAMA_URL=f"{URL}/api/generate", OLLAMA_MODEL="test-model",
                OLLAMA_EMBED_MODEL="test-embed", OLLAMA_TIMEOUT="10", **(env_extra or {}))
     p = subprocess.run([sys.executable, os.path.join(REPO, "notebook_query.py"),
@@ -49,7 +50,7 @@ def run(db, *args, env_extra=None):
 
 def embed(db, model="test-embed"):
     env = {**os.environ, "OLLAMA_URL": f"{URL}/api/generate", "OLLAMA_EMBED_MODEL": model,
-           "NOTEINATOR_ENV_FILE": "/nonexistent", "HOME": os.path.dirname(db)}
+           "NOTEINATOR_ENV_FILE": sealed.ENV_FILE, "HOME": os.path.dirname(db)}
     subprocess.run([sys.executable, os.path.join(REPO, "memory.py"), "--db", db, "--backfill"],
                    capture_output=True, text=True, env=env, check=True)
 

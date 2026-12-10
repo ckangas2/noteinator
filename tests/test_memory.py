@@ -2,6 +2,7 @@
 
     python3 tests/test_memory.py
 """
+import sealed   # first: keeps this machine's real settings out (see sealed.py)
 import io, math, os, sqlite3, subprocess, sys, tempfile, contextlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -90,7 +91,7 @@ check("--stats prints numbers, never note text", "entries: 5" in out.getvalue() 
       and not any(w in out.getvalue() for w in ("buffer", "pipette", "plate", "Rewritten")))
 
 # --- the ask.py command ----------------------------------------------------------------
-env = {**os.environ, "HOME": d, "NOTEINATOR_ENV_FILE": "/nonexistent"}
+env = {**os.environ, "HOME": d, "NOTEINATOR_ENV_FILE": sealed.ENV_FILE}
 r = subprocess.run([sys.executable, os.path.join(REPO, "ask.py"), "--db", db, "--sources", "-k", "2",
                     "the wash buffer on the plates overnight"], capture_output=True, text=True, env=env)
 check("ask.py --sources lists the closest entries", r.returncode == 0 and "Sources:" in r.stdout
