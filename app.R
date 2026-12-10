@@ -361,53 +361,52 @@ ui <- tagList(
     });
 
     // Clicking an entry's number -- in Related, or in the sources under an Ask answer
-    // -- goes to that entry in the feed. A recording that produced several entries is
-    // one row carrying all their ids, so match against the whole list.
-    function nbRowFor(api, id) {
-      var found = null;
-      api.rows().every(function () {
-        if (found !== null) return;
+    // -- goes to that entry in the feed. The feed is paged on the server: the browser
+    // only ever holds the page on screen. So the click asks the server, which finds the
+    // entry's position (jump_to_entry, in the server function) and sends it back as an
+    // nb-jump message; this turns to that page and marks the row. A recording that
+    // produced several entries is one row carrying all their ids.
+    function nbRowNode(api, id) {
+      var node = null;
+      api.rows({ page: 'current' }).every(function () {
+        if (node) return;
         var el = $(this.node()).find('.entry-text-clickable');
-        var ids = el.length ? String(el.attr('data-ids')).split(',')
-                            : [String(this.data()[0])];
-        if ($.inArray(String(id), ids) !== -1) found = this.index();
+        var ids = el.length ? String(el.attr('data-ids')).split(',') : [String(this.data()[0])];
+        if ($.inArray(String(id), ids) !== -1) node = this.node();
       });
-      return found;
+      return node;
     }
-    function nbJumpToEntry(id, tries) {
+    function nbJumpToEntry(id, pos, tries) {
       var table = $('#table_notes table');
-      if (!table.length || !$.fn.DataTable || !$.fn.DataTable.isDataTable(table[0])) {
-        if (tries > 0) return setTimeout(function () { nbJumpToEntry(id, tries - 1); }, 150);
-        return;
+      if (table.length && $.fn.DataTable && $.fn.DataTable.isDataTable(table[0])) {
+        var api = table.DataTable();
+        var node = nbRowNode(api, id);
+        if (node) {
+          $(node).find('.entry-container').addClass('nb-jumped');
+          node.scrollIntoView({ block: 'center' });
+          setTimeout(function () { $(node).find('.entry-container').removeClass('nb-jumped'); }, 3000);
+          return;
+        }
+        // Not on screen: turn to its page, clearing a search or a column sort that
+        // would put it somewhere else. Positions are in the feed's own order.
+        var page = Math.floor(pos / api.page.len());
+        if (api.page.info().page !== page || api.search() !== '' || api.order().length) {
+          api.search('').order([]).page(page).draw(false);
+        }
       }
-      var api = table.DataTable();
-      var idx = nbRowFor(api, id);
-      if (idx === null) {
-        // Not in the table yet: the category filter may still be clearing, or the
-        // feed may not have redrawn. Keep looking for a couple of seconds.
-        if (tries > 0) return setTimeout(function () { nbJumpToEntry(id, tries - 1); }, 150);
-        return;
-      }
-      var visible = function () {
-        return $.inArray(idx, api.rows({ search: 'applied', order: 'applied' }).indexes().toArray());
-      };
-      if (visible() === -1) api.search('').draw(false);   // the search box was hiding it
-      var pos = visible();
-      if (pos === -1) return;
-      api.page(Math.floor(pos / api.page.len())).draw(false);
-      var node = api.row(idx).node();
-      if (!node) return;
-      $(node).find('.entry-container').addClass('nb-jumped');
-      node.scrollIntoView({ block: 'center' });
-      setTimeout(function () { $(node).find('.entry-container').removeClass('nb-jumped'); }, 3000);
+      // The page may still be loading, or the feed redrawing after a category filter
+      // was cleared: look again shortly, for about four seconds at most.
+      if (tries > 0) setTimeout(function () { nbJumpToEntry(id, pos, tries - 1); }, 250);
     }
+    // Guarded: if this threw, everything after it in this script would be lost too.
+    if (window.Shiny && Shiny.addCustomMessageHandler)
+      Shiny.addCustomMessageHandler('nb-jump', function (m) { nbJumpToEntry(m.id, m.pos, 16); });
     $(document).on('click', '.src-id, .related-entry', function (e) {
       var id = $(this).attr('data-id') || $(this).find('[data-id]').attr('data-id');
       if (!id) return;
       e.preventDefault(); e.stopPropagation();
       $('#shiny-modal').modal('hide');                    // Related opens in a dialog
-      Shiny.setInputValue('jump_to_entry', id, {priority: 'event'});   // clears a category filter
-      nbJumpToEntry(id, 20);
+      Shiny.setInputValue('jump_to_entry', id, {priority: 'event'});
     });
 
     // Enter asks the question, so you don't have to reach for the button.
@@ -1046,10 +1045,24 @@ server <- function(input, output, session) {
   
   active_filter <- reactiveVal("All")
   observeEvent(input$filter_category, { active_filter(input$filter_category) })
-  # Going to an entry from Related or from an Ask answer: if a category filter is on,
-  # the entry may not be in the feed at all. Clear it; the browser keeps looking for
-  # the row for a couple of seconds, so it lands once the feed has redrawn.
-  observeEvent(input$jump_to_entry, { if (active_filter() != "All") active_filter("All") })
+  # Going to an entry from Related or from an Ask answer. The feed is paged here on
+  # the server, so the browser can't search it: find the entry's position in the
+  # feed's own order and send it back (nb-jump, in the page's script), which turns to
+  # that page. A category filter could hide the entry, so it is cleared first; the
+  # position is counted over the whole feed for the same reason.
+  observeEvent(input$jump_to_entry, {
+    target <- suppressWarnings(as.integer(input$jump_to_entry))
+    df <- poll_data()
+    if (is.na(target) || is.null(df$grouped_ids) || nrow(df) == 0) return()
+    if (active_filter() != "All") active_filter("All")
+    pos <- which(vapply(strsplit(as.character(df$grouped_ids), ","),
+                        function(ids) target %in% as.integer(ids), logical(1)))[1]
+    if (is.na(pos)) {
+      showNotification("That entry isn't in the notebook any more.", type = "warning", duration = 4)
+      return()
+    }
+    session$sendCustomMessage("nb-jump", list(id = target, pos = pos - 1L))
+  })
   
   poll_data <- reactivePoll(4000, session,
                             checkFunc = function() feed_signature(SESSION_DB),
