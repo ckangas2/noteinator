@@ -25,10 +25,10 @@ import time
 
 import memory
 
-# Below this similarity, two entries aren't worth calling related. bge-m3 keeps
-# everything in a narrow band, so this is high; memory.py --stats shows the
-# spread for your own notebook.
-DEFAULT_RELATED_MIN = 0.88
+# Below this similarity, two entries aren't worth calling related. At most six
+# are shown either way, closest first; memory.py --stats shows the spread of
+# similarities in your own notebook if this needs tuning.
+DEFAULT_RELATED_MIN = 0.5
 
 
 def related_min():

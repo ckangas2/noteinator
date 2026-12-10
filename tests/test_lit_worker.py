@@ -203,6 +203,23 @@ snaps = c.execute("SELECT redo_request, content FROM extraction_history WHERE an
 check("12 each Redo archives what it replaced", snaps == [("req-aaaa", "original"), ("req-bbbb", "first redo")]
       and c.execute("SELECT content FROM lab_notes WHERE id = 80").fetchone()[0] == "second redo")
 
+# --- 13. notes show as "searching" from the start of the pass until done ------------
+reset(gateway_delay=2)
+d, db, c = fresh()
+note(c, 90, "t", q="slow query", ts="2026-12-03 10:00:00", audio="s.m4a")
+note(c, 91, "u", q="queued query", ts="2026-12-03 10:01:00", audio="u.m4a"); c.commit()
+a = worker(d, db, wait=False); seen = []
+for _ in range(60):
+    time.sleep(0.05)
+    seen = c.execute("SELECT parent_id, status, attempts FROM note_literature ORDER BY parent_id").fetchall()
+    if len(seen) == 2: break
+check("13 every note of the pass is marked searching, attempt not yet counted",
+      seen == [(90, "searching", 0), (91, "searching", 0)])
+a.kill(); a.wait()                                     # the worker dies mid-search
+reset(); worker(d, db)
+check("13 a pass cut short is picked up by the next one",
+      c.execute("SELECT status, attempts FROM note_literature ORDER BY parent_id").fetchall() == [("ok", 1), ("ok", 1)])
+
 import shutil; shutil.rmtree(SCRATCH, ignore_errors=True)
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

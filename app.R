@@ -155,7 +155,14 @@ run_query <- function(args, timeout = 45, db = DB_PATH) {
 # feed redraws only when that changes. Every edit the notebook itself makes moves one
 # of these numbers: a transcript edit adds a history row, a delete changes the count,
 # Redo sets and clears its flag, tags are compared whole.
-FEED_SIGNATURE_SQL <- "
+# A note's literature search is under way while the worker has it marked 'searching'
+# (it marks every note of a pass when the pass starts). That stops counting after 30
+# minutes, so a worker that died never leaves a spinner behind.
+LIT_SEARCHING_SQL <- "
+  EXISTS (SELECT 1 FROM note_literature s WHERE s.parent_id = l.id AND s.status = 'searching'
+          AND s.ran_at > datetime('now', '-30 minutes'))"
+
+FEED_SIGNATURE_SQL <- paste0("
   SELECT (SELECT COUNT(*) || '/' || COALESCE(MAX(id), 0) || '/' ||
                  COALESCE(SUM(LENGTH(content) + LENGTH(COALESCE(raw_transcript, ''))), 0) || '/' ||
                  COALESCE(SUM(redo_request IS NOT NULL
@@ -163,9 +170,10 @@ FEED_SIGNATURE_SQL <- "
                  COALESCE(GROUP_CONCAT(COALESCE(manual_note, ''), '~'), '')
           FROM lab_notes WHERE deleted_at IS NULL)
       || '|' || (SELECT COUNT(*) FROM note_literature WHERE status = 'ok')
+      || '|' || (SELECT COUNT(*) FROM lab_notes l WHERE l.deleted_at IS NULL AND ", LIT_SEARCHING_SQL, ")
       || '|' || (SELECT COUNT(*) FROM entry_attachments)
       || '|' || (SELECT COUNT(*) FROM entry_history)
-      || '|' || (SELECT COUNT(*) FROM extraction_history)"
+      || '|' || (SELECT COUNT(*) FROM extraction_history)")
 
 feed_signature <- function(db = DB_PATH) {
   if (!file.exists(db)) return(NULL)
@@ -764,9 +772,29 @@ ui <- tagList(
         color: var(--accent-primary) !important; border-color: rgba(0, 188, 212, 0.5) !important;
         background: rgba(0, 188, 212, 0.08) !important; cursor: default;
       }
-      #app_container .entry-toolbar .btn-entry-tool.btn-entry-tool-delete { border-color: transparent !important; padding: 3px 4px !important; }
+      #app_container .entry-toolbar .btn-entry-tool.btn-lit-searching {
+        color: #B9A6FF !important; border-color: rgba(149, 117, 255, 0.4) !important; border-style: dashed !important;
+        background: rgba(149, 117, 255, 0.05) !important; cursor: default;
+      }
+      #app_container .entry-toolbar .btn-entry-tool.btn-attach {
+        color: #7FDCA4 !important; border-color: rgba(0, 230, 118, 0.4) !important;
+        background: rgba(0, 230, 118, 0.06) !important;
+      }
+      #app_container .entry-toolbar .btn-entry-tool.btn-related {
+        color: #8DB4FF !important; border-color: rgba(41, 121, 255, 0.5) !important;
+        background: rgba(41, 121, 255, 0.08) !important;
+      }
+      #app_container .entry-toolbar .btn-entry-tool.btn-redo {
+        color: #6FD6E3 !important; border-color: rgba(0, 188, 212, 0.45) !important;
+        background: rgba(0, 188, 212, 0.06) !important;
+      }
+      #app_container .btn-entry-tool:not(.btn-lit-searching):not(.btn-redo-pending):hover { filter: brightness(1.3); }
+      #app_container .entry-toolbar .btn-entry-tool.btn-entry-tool-delete { border-color: transparent !important; padding: 3px 4px !important; color: #b35c5c !important; }
       #app_container .entry-toolbar .btn-entry-tool.btn-entry-tool-delete:hover { color: #ff5252 !important; }
-      #app_container .btn-entry-tool.btn-audio { color: var(--soft) !important; padding: 4px 13px !important; }
+      #app_container .btn-entry-tool.btn-audio {
+        color: #F49AC1 !important; border-color: rgba(255, 64, 129, 0.45) !important;
+        background: rgba(255, 64, 129, 0.06) !important; padding: 4px 13px !important;
+      }
 
       /* --- tags --- */
       #app_container .note-cell-wrapper {
@@ -966,18 +994,19 @@ server <- function(input, output, session) {
                               con <- dbConnect(SQLite(), SESSION_DB)
                               on.exit(dbDisconnect(con))
                               tryCatch({
-                                query <- "
+                                query <- paste0("
           SELECT l.id, l.timestamp, l.category, l.content, l.raw_transcript, l.manual_note,
                  l.recorded_at, l.audio_file,
                  COALESCE(l.redo_request IS NOT NULL AND l.redo_requested_at > datetime('now', '-30 minutes'), 0) AS redo_pending,
                  (SELECT COUNT(*) FROM entry_history h WHERE h.parent_id = l.id)
                    + (SELECT COUNT(*) FROM extraction_history x WHERE x.anchor_id = l.id) as version_count,
                  (SELECT COUNT(*) FROM note_literature nl WHERE nl.parent_id = l.id AND nl.status = 'ok') as lit_count,
+                 ", LIT_SEARCHING_SQL, " as lit_searching,
                  (SELECT GROUP_CONCAT(filename, '|') FROM entry_attachments a WHERE a.parent_id = l.id) as attach_files
           FROM lab_notes l
           WHERE l.deleted_at IS NULL
           ORDER BY l.timestamp DESC, l.id
-        "
+        ")
                                 raw <- dbGetQuery(con, query) %>% as_tibble()
                                 raw$timestamp <- as.POSIXct(raw$timestamp, tz = "UTC")
                                 # recorded_at is ISO-8601 with an explicit UTC offset from the phone
@@ -1013,6 +1042,7 @@ server <- function(input, output, session) {
                                     manual_note = paste(unique(na.omit(manual_note[manual_note != ""])), collapse="; "),
                                     version_count = max(version_count),
                                     lit_count = sum(lit_count),
+                                    lit_searching = max(lit_searching),
                                     redo_pending = max(redo_pending),
                                     attach_files = paste(unique(na.omit(attach_files)), collapse="|"), 
                                     .groups = "drop"
@@ -1055,15 +1085,17 @@ server <- function(input, output, session) {
                                   "<div class='insight-list'>", agg$insights_html, "</div>",
                                   "</details>",
                                   "<div class='entry-toolbar'>",
-                                  "<button class='btn-entry-tool' onclick='Shiny.setInputValue(\"action_add_attachment\", ", agg$id, ", {priority: \"event\"})'><i class='fa fa-paperclip'></i> Attach</button>",
+                                  "<button class='btn-entry-tool btn-attach' onclick='Shiny.setInputValue(\"action_add_attachment\", ", agg$id, ", {priority: \"event\"})'><i class='fa fa-paperclip'></i> Attach</button>",
                                   ifelse(agg$version_count > 0, paste0("<button class='btn-entry-tool btn-history-active' onclick='Shiny.setInputValue(\"action_view_history\", ", agg$id, ", {priority: \"event\"})'><i class='fa fa-clock-o'></i> Versions</button>"), ""),
+                                  ifelse(agg$lit_searching > 0,
+                                         "<span class='btn-entry-tool btn-lit-searching' title='The literature search for this entry is running'><i class='fa fa-circle-o-notch fa-spin'></i> Searching\u2026</span>", ""),
                                   ifelse(agg$lit_count > 0, paste0("<button class='btn-entry-tool btn-lit-active' onclick='Shiny.setInputValue(\"action_view_lit\", \"", agg$grouped_ids, "\", {priority: \"event\"})'><i class='fa fa-book'></i> Literature</button>"), ""),
-                                  "<button class='btn-entry-tool' title='Other times you said something like this' onclick='Shiny.setInputValue(\"action_related\", ", agg$id, ", {priority: \"event\"})'><i class='fa fa-link'></i> Related</button>",
+                                  "<button class='btn-entry-tool btn-related' title='Other times you said something like this' onclick='Shiny.setInputValue(\"action_related\", ", agg$id, ", {priority: \"event\"})'><i class='fa fa-link'></i> Related</button>",
                                   # Redo: spinner while a request is fresh (under 30 min), so a worker that
                                   # died never leaves the button stuck.
                                   ifelse(agg$redo_pending > 0,
                                          "<span class='btn-entry-tool btn-redo-pending' title='Rebuilding from the transcript'><i class='fa fa-refresh fa-spin'></i> Redoing\u2026</span>",
-                                         paste0("<button class='btn-entry-tool' title='Rebuild the notes and literature from the transcript as it reads now' onclick='Shiny.setInputValue(\"action_redo\", \"", agg$grouped_ids, "\", {priority: \"event\"})'><i class='fa fa-refresh'></i> Redo</button>")),
+                                         paste0("<button class='btn-entry-tool btn-redo' title='Rebuild the notes and literature from the transcript as it reads now' onclick='Shiny.setInputValue(\"action_redo\", \"", agg$grouped_ids, "\", {priority: \"event\"})'><i class='fa fa-refresh'></i> Redo</button>")),
                                   "<button class='btn-entry-tool btn-entry-tool-delete' onclick='Shiny.setInputValue(\"action_delete_entry\", \"", agg$grouped_ids, "\", {priority: \"event\"})' style='margin-left:auto;'><i class='fa fa-trash'></i></button>",
                                   "</div>",
                                   "</div>"

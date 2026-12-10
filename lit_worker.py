@@ -495,6 +495,12 @@ def search_notes(conn, notes, args):
     if not notes:
         return
     logger.info("%d note(s) for %s", len(notes), args.agent)
+    # Mark the whole pass as being searched, so the notebook shows a spinner on each
+    # note from now until its briefing arrives. Attempts aren't counted yet: if this
+    # process dies, the notes are still pending and the next pass picks them up.
+    if not args.dry_run:
+        for n in notes:
+            store(conn, n["id"], n["category"], n["lit_query"], None, args.agent, "searching", n["attempts"])
     for n in notes:
         prompt = build_prompt(n["category"], n["content"], n["lit_query"])
         label = f"[{n['id']}] [{n['category']}] {n['lit_query'][:50]}"
@@ -504,6 +510,8 @@ def search_notes(conn, notes, args):
             continue
 
         attempts = n["attempts"] + 1
+        store(conn, n["id"], n["category"], n["lit_query"], None, args.agent,
+              "searching", n["attempts"])            # restarts its 30-minute clock
         logger.info("asking %s (attempt %d) %s", args.agent, attempts, label)
         status, text, raw = ask_agent(args.agent, n["id"], prompt, args.timeout)
 

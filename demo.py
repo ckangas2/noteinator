@@ -96,12 +96,21 @@ tell those two cases apart, rather than inferring from yield alone.
 
 *Demo briefing -- written for this sample notebook, not a real literature search.*"""
 
+# What the pretend literature search "finds" for the simulated recording.
+SIM_BRIEFING = """**Known already?** Mostly. Running conditions side by side on one plate is the
+standard way to keep day-to-day variation out of a comparison.
+
+**Worth checking** is position on the plate: edge wells evaporate faster, so alternating
+the two buffers across the plate, rather than giving each its own half, keeps that out too.
+
+*Demo briefing -- written for this sample notebook, not a real literature search.*"""
+
 SIM_TRANSCRIPT = ("Quick thought before I forget, if we run the two buffers side by side on the same "
                   "plate rather than on separate days, that takes the day to day drift out of the "
                   "comparison entirely. Also I should order more wide-bore tips, we are nearly out.")
 SIM_FALLBACK = [{"category": "Idea",
                  "content": "Run both buffers side by side on one plate to remove day-to-day drift from the comparison.",
-                 "needs_lit_search": False, "lit_query": None},
+                 "needs_lit_search": True, "lit_query": "plate layout effects in buffer comparison assays"},
                 {"category": "ToDo", "content": "Order more wide-bore tips.",
                  "needs_lit_search": False, "lit_query": None}]
 
@@ -250,15 +259,27 @@ def simulate(folder: Path, pace=1.0):
         time.sleep(0.8 * pace)
         now = datetime.now().astimezone()
         conn = sqlite3.connect(db)
+        lit_id = None
         with conn:
             for note in entries:
-                conn.execute("INSERT INTO lab_notes (timestamp, category, content, raw_transcript, "
+                cur = conn.execute("INSERT INTO lab_notes (timestamp, category, content, raw_transcript, "
                              "recorded_at, audio_file, needs_lit_search, lit_query) VALUES (?,?,?,?,?,?,?,?)",
                              (now.strftime("%Y-%m-%d %H:%M:%S"), note.get("category", "General"),
                               note["content"], SIM_TRANSCRIPT, now.isoformat(timespec="seconds"),
                               None,
                               1 if note.get("needs_lit_search") else 0, note.get("lit_query")))
+                if lit_id is None and note.get("needs_lit_search") and note.get("lit_query"):
+                    lit_id = (cur.lastrowid, note.get("category", "General"), note["lit_query"])
+            if lit_id:                                # the notebook shows "Searching..." on it
+                conn.execute("INSERT INTO note_literature (parent_id, category, query, agent, status, "
+                             "attempts, ran_at) VALUES (?, ?, ?, 'demo', 'searching', 0, CURRENT_TIMESTAMP)",
+                             lit_id)
             jobs.finish_in(conn, job)
+        if lit_id:                                    # a pretend search, then its briefing
+            time.sleep(8.0 * pace)
+            with conn:
+                conn.execute("UPDATE note_literature SET status = 'ok', response = ?, attempts = 1, "
+                             "ran_at = CURRENT_TIMESTAMP WHERE parent_id = ?", (SIM_BRIEFING, lit_id[0]))
         conn.close()
         return len(entries)
     except Exception:

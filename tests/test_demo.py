@@ -94,6 +94,28 @@ check("with no local model it falls back to written-out notes, not one General b
       and {c for c, _ in rows} == {n["category"] for n in demo.SIM_FALLBACK})
 con.close()
 
+# --- the simulated recording also shows a literature search running, then its briefing ---
+lit_seen = []
+def poll_lit():
+    c = sqlite3.connect(db)
+    while True:
+        done = watch2.is_set()                 # read once more after simulate returns
+        row = c.execute("SELECT status FROM note_literature ORDER BY lit_id DESC LIMIT 1").fetchone()
+        if row and (not lit_seen or lit_seen[-1] != row[0]):
+            lit_seen.append(row[0])
+        if done: break
+        time.sleep(0.02)
+    c.close()
+watch2 = threading.Event(); t2 = threading.Thread(target=poll_lit); t2.start()
+demo.simulate(folder, pace=0.1)
+watch2.set(); t2.join()
+con = sqlite3.connect(db)
+last = con.execute("SELECT l.category, x.status, x.response FROM note_literature x "
+                   "JOIN lab_notes l ON l.id = x.parent_id ORDER BY x.lit_id DESC LIMIT 1").fetchone()
+con.close()
+check("it shows a literature search in progress, then the briefing",
+      lit_seen[-2:] == ["searching", "ok"] and last[0] == "Idea" and "Demo briefing" in last[2])
+
 # --- the bug the simulate button hit: the demo app sets NOTES_DIR to the demo folder,
 # --- and the button's child process inherits it. The guard must not read that as
 # --- "this is the real notebook".

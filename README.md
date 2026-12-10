@@ -207,7 +207,10 @@ Logs: `journalctl --user -u noteinator-ui -f`
 The extraction pass also judges whether a note would benefit from a literature
 check, and drafts a search query when it would. A worker hands those notes to an
 agent, which searches and writes back a short briefing with inline citation
-links. The entry then grows a **Literature** button in the notebook.
+links. The entry then grows a **Literature** button in the notebook. While a note is
+waiting for its search or being searched, it shows **Searching…** with a spinner
+instead; that gives up after 30 minutes, so a worker that stopped never leaves it
+spinning.
 
 The prompt differs by category: an Idea gets asked whether it is already
 published and what the nearest prior art is, a Protocol gets asked for validated
@@ -298,7 +301,7 @@ leaves the machine -- embedding is an Ollama call like any other.
 `--stats` prints counts and the spread of closest-neighbour similarity, no note
 text, so it's safe to paste somewhere. Those percentiles are what to judge
 "related" against: similarity is relative to how your own notebook is written,
-not an absolute scale. **Related** uses `NOTEINATOR_RELATED_MIN` (0.88 by default)
+not an absolute scale. **Related** uses `NOTEINATOR_RELATED_MIN` (0.5 by default)
 as its floor, and drops entries whose wording is identical to one already listed,
 so a thought you recorded twice doesn't fill the list with itself. If Related
 feels too strict or too loose, move that number — `--stats` tells you where your
@@ -394,7 +397,7 @@ clips. If it climbs, check the service log.
 | `OLLAMA_URL` | `http://127.0.0.1:11434/api/generate` | |
 | `OLLAMA_MODEL` | — | required; must match `ollama list` exactly |
 | `OLLAMA_EMBED_MODEL` | `bge-m3` | memory: which model embeds entries; changing it re-embeds everything |
-| `NOTEINATOR_RELATED_MIN` | `0.88` | memory: how similar two entries must be for **Related** to show one |
+| `NOTEINATOR_RELATED_MIN` | `0.5` | memory: how similar two entries must be for **Related** to show one |
 | `OLLAMA_TIMEOUT` | `180` | seconds |
 | `WHISPER_MODEL_SIZE` | `small.en` | faster-whisper only |
 | `WHISPER_VOCAB_PROMPT` | — | overrides `NOTEINATOR_VOCAB` for Whisper |
@@ -416,7 +419,8 @@ CREATE TABLE lab_notes (
 ```
 
 `needs_lit_search` and `lit_query` are set by the extraction pass; `note_literature`
-holds what the agent wrote back, one row per note. `redo_request` and
+holds what the agent wrote back, one row per note; its `status` is `searching`
+while the agent is working on it, then `ok` or the reason it failed. `redo_request` and
 `redo_requested_at` mark a recording queued by the Redo button; the worker clears
 them when it's done. `extraction_history` keeps what each Redo replaced (entries,
 queries and literature), keyed to the recording's first entry; `entry_history`
