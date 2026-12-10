@@ -221,7 +221,28 @@ def build(folder: Path, seed=7):
                       "The elution came off much cleaner when I washed with twenty mill of imidazole first."))
     entries = conn.execute("SELECT COUNT(*) FROM lab_notes").fetchone()[0]
     conn.close()
+    embed_quietly(db)
     return db, entries, len(SCRIPT)
+
+
+def embed_quietly(db) -> int:
+    """Embed the demo entries with the local model, so Ask and Related work here
+    the same way they do in the real notebook. Returns how many were embedded.
+
+    Never fatal: with no model running there is nothing to embed, and the demo
+    still reads as a notebook -- Ask is the only part that goes quiet."""
+    try:
+        from lit_worker import load_env_file       # OLLAMA_EMBED_MODEL etc.
+        load_env_file()
+        import memory
+        conn = sqlite3.connect(db)
+        try:
+            memory.init_schema(conn)
+            return memory.embed_pending(conn)
+        finally:
+            conn.close()
+    except Exception:
+        return 0
 
 
 def simulate(folder: Path, pace=1.0):
@@ -275,6 +296,7 @@ def simulate(folder: Path, pace=1.0):
                              "attempts, ran_at) VALUES (?, ?, ?, 'demo', 'searching', 0, CURRENT_TIMESTAMP)",
                              lit_id)
             jobs.finish_in(conn, job)
+        embed_quietly(db)                             # so Ask and Related see it too
         if lit_id:                                    # a pretend search, then its briefing
             time.sleep(8.0 * pace)
             with conn:

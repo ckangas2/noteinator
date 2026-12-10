@@ -341,6 +341,11 @@ local model from a written-out transcript -- only the audio is pretend, which is
 why demo entries have no **Play** button. With no model running it falls back to
 prepared notes rather than showing a failure.
 
+Building the demo also embeds its entries with the local embedding model, so **Ask**
+and **Related** work there too. If no model is running, the demo still builds and
+reads -- Ask is the only part that goes quiet, and entering the demo again once the
+model is up fills it in.
+
 The entries are a protein expression and purification project, written for this
 purpose: nothing in the demo comes from your notebook. `demo.py` only writes to a
 folder it built itself, marked with a `.demo-notebook` file -- it refuses your real

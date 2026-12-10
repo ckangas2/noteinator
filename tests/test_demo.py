@@ -1,7 +1,7 @@
 """Tests for demo.py: the demo notebook is invented, self-contained, and never
 touches the real one.  python3 tests/test_demo.py"""
 import sealed   # first: keeps this machine's real settings out (see sealed.py)
-import os, sqlite3, subprocess, sys, tempfile
+import json, os, sqlite3, subprocess, sys, tempfile
 from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__)); REPO = os.path.dirname(HERE)
 sys.path.insert(0, REPO)
@@ -178,6 +178,46 @@ newest = con.execute("SELECT content FROM lab_notes ORDER BY id DESC LIMIT 1").f
 con.close()
 check("with a model named in noteinator.env, Simulate asks it and saves what it wrote",
       len(fakes.OLLAMA_CALLS) >= 1 and saved == 1 and newest == "Buffer B kept the protein soluble")
+
+# --- Ask and Related work in the demo, which means the entries must be embedded ----------
+con = sqlite3.connect(db)
+live = con.execute("SELECT COUNT(*) FROM lab_notes WHERE deleted_at IS NULL").fetchone()[0]
+embedded = con.execute("SELECT COUNT(*) FROM note_embeddings").fetchone()[0]
+con.close()
+check("the simulated recording is embedded as it is saved", embedded == live)
+
+out = os.path.join(str(folder), "q.json")
+def query(*args, floor=None):
+    env = {**os.environ}
+    if floor is not None:
+        env["NOTEINATOR_RELATED_MIN"] = floor
+    r = subprocess.run([sys.executable, os.path.join(REPO, "notebook_query.py"),
+                        "--db", str(db), "--out", out, *args], capture_output=True, text=True, env=env)
+    return r, (json.load(open(out)) if os.path.exists(out) else None)
+r, ask = query("--mode", "ask", "--question", "what did the plate washer do?")
+check("Ask answers in the demo notebook",
+      bool(r.returncode == 0 and ask and ask.get("ok") and ask.get("sources")))
+# Related with no floor: whether a real model rates any demo entry close enough to
+# clear the usual 0.5 is the model's judgment, not something this code decides. What
+# must hold is that the demo's vectors are there and the search runs over them.
+anchor = sqlite3.connect(db).execute("SELECT MAX(id) FROM lab_notes").fetchone()[0]
+r, rel = query("--mode", "related", "--id", str(anchor), floor="0")
+ok = bool(r.returncode == 0 and rel and rel.get("ok") and rel.get("sources"))
+if not ok:
+    print("    (Related returned:", (rel or {}).get("error") or f"{len((rel or {}).get('sources') or [])} sources",
+          "| stderr:", (r.stderr or "").strip()[-200:], ")")
+check("Related searches the demo notebook's own entries", ok)
+
+# a demo built with no model running still works, minus Ask
+blank = Path(tempfile.mkdtemp()) / "demo-data"
+with open(sealed.ENV_FILE, "w") as f:
+    f.write("OLLAMA_URL=http://127.0.0.1:1/api/generate\n")   # nothing listening
+os.environ["OLLAMA_URL"] = "http://127.0.0.1:1/api/generate"
+db2, entries2, _ = demo.build(blank)
+con = sqlite3.connect(db2)
+check("with no model running the demo still builds, with nothing embedded",
+      entries2 > 20 and con.execute("SELECT COUNT(*) FROM note_embeddings").fetchone()[0] == 0)
+con.close()
 srv.shutdown()
 
 print(f"\n{sum(results)}/{len(results)} passed")
