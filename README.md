@@ -218,6 +218,13 @@ published versions, an Observation gets asked whether the effect has been
 reported. Each prompt carries a tool budget and a word limit, because an
 open-ended "search the literature" sends an agent exploring until it times out.
 
+The prompt also says how to report an empty database. A search that ran and
+matched nothing is a zero, not an unverified result, and the agent is told to
+quote the per-database status the search returns rather than guess that a
+service is down. Grants, trials and papers are drawn in equal shares, so a
+narrow query can fill every slot with papers; the agent is told to spend a call
+on grants or trials rather than report the gap.
+
 This part is optional. It needs an [OpenClaw](https://docs.openclaw.ai) gateway
 with an agent configured; without one the rest of the pipeline is unaffected --
 notes still get flagged, nothing searches them.

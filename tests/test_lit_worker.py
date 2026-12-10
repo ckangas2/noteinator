@@ -220,6 +220,17 @@ reset(); worker(d, db)
 check("13 a pass cut short is picked up by the next one",
       c.execute("SELECT status, attempts FROM note_literature ORDER BY parent_id").fetchall() == [("ok", 1), ("ok", 1)])
 
+# --- 14. the agent is told how to report an empty database ---------------------------
+reset()
+d, db, c = fresh()
+note(c, 95, "t", q="a query no database will match"); c.commit()
+r = worker(d, db, "--dry-run")
+prompt = r.stdout
+check("14 the prompt tells the agent to read each database's status, not guess at an outage",
+      "outage" in prompt and "status" in prompt and "a query no database will match" in prompt)
+check("14 and to spend a call on grants rather than report the gap",
+      'sources="grants"' in prompt)
+
 import shutil; shutil.rmtree(SCRATCH, ignore_errors=True)
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

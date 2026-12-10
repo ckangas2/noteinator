@@ -104,6 +104,15 @@ Rules, which matter more than completeness:
   point at something you actually retrieved this turn. Do not cite from memory.
 - If you found nothing relevant, say exactly that and name the search terms you
   tried. An honest miss is more useful than a vague answer.
+- A search that ran and matched nothing IS a result. Report it as a zero, not as
+  unverified. Never guess that a database is down or having an outage: every
+  search result carries a status for each database it queried (ok, partial or
+  failed) and how many matches that database reported, so say what the status
+  said instead of speculating.
+- Records are drawn in equal shares from the databases that have hits, so a
+  narrow phrase can fill every slot with papers and leave no room for grants or
+  trials. If funding or trials matter for this note, spend one call with
+  sources="grants" or sources="trials" rather than reporting the gap.
 - Under 200 words. Markdown. No preamble, no sign-off.
 """
 
