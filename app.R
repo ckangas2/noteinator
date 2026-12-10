@@ -443,31 +443,246 @@ ui <- tagList(
       .ask-error { color: #ff8a80; font-size: 0.9em; margin-top: 10px; }
       .related-entry { border-bottom: 1px solid #333; padding: 8px 0; }
       .related-score { color: #888; font-size: 0.8em; font-family: monospace; float: right; }
+
+      /* ================================================================
+         PAGE DESIGN
+         One reading column. The words you said are the page: transcripts
+         are set in a serif at reading size, and everything that operates
+         the notebook is small, grey and sans until you reach for it.
+         No boxes inside boxes -- recordings are separated by a hairline.
+         These rules come last and are scoped to #app_container so they
+         win over the older ones in styles.css.
+         ================================================================ */
+      #app_container {
+        --ink: #ECE9E2; --soft: #C9CDD3; --muted: #9BA1A9; --faint: #6E747C;
+        --line: #2F3339; --page: #1B1D21; --raise: #24272C;
+        background: var(--page) !important; padding: 28px 20px 64px !important;
+        gap: 0 !important; align-items: center;
+      }
+      #app_container .hud-bar, #app_container .ask-card, #app_container .notebook-card {
+        width: 100%; max-width: 900px; box-sizing: border-box;
+      }
+      #app_container button:focus-visible, #app_container input:focus-visible,
+      #app_container .filter-pill:focus-visible, #app_container summary:focus-visible {
+        outline: 2px solid var(--accent-primary); outline-offset: 2px;
+      }
+
+      /* --- header: title, two quiet facts, one row of filters --- */
+      #app_container .hud-bar {
+        display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 18px;
+        background: none !important; border: 0 !important; box-shadow: none !important;
+        border-radius: 0 !important; padding: 0 !important; margin: 0 0 18px !important;
+        height: auto !important; min-height: 0 !important; backdrop-filter: none !important;
+        position: static !important; top: auto !important; z-index: auto !important;
+      }
+      #app_container .hud-title {
+        font-family: 'Bitter', Georgia, serif !important; font-weight: 700 !important;
+        font-size: 1.75rem !important; letter-spacing: -0.01em !important; line-height: 1.1;
+        color: var(--ink) !important; margin: 0 auto 0 0 !important; text-transform: none !important;
+      }
+      #app_container .hud-stats { display: flex; gap: 16px; }
+      #app_container .hud-stats .stat-pill {
+        display: inline-flex; align-items: center; gap: 6px; background: none !important;
+        border: 0 !important; box-shadow: none !important; padding: 0 !important;
+        color: var(--muted) !important; font-size: 0.82rem !important; font-weight: 400 !important;
+      }
+      #app_container .hud-filters { flex-basis: 100%; min-width: 0; }
+      #app_container .filter-row { display: flex; flex-wrap: wrap; gap: 6px; }
+      #app_container .filter-pill {
+        display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px !important;
+        border: 1px solid var(--line) !important; border-radius: 999px !important;
+        background: none !important; color: var(--soft) !important; font-size: 0.82rem !important;
+        font-weight: 400 !important; cursor: pointer; white-space: nowrap; width: auto !important;
+        margin: 0 !important; box-shadow: none !important; transform: none !important;
+      }
+      #app_container .filter-pill:hover { border-color: var(--faint) !important; }
+      #app_container .filter-pill.active {
+        background: var(--ink) !important; border-color: var(--ink) !important; color: var(--page) !important;
+      }
+      #app_container .cat-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+      #app_container .cat-count { color: var(--faint); font-variant-numeric: tabular-nums; }
+      #app_container .filter-pill.active .cat-count { color: #555B63; }
+
+      /* --- ask: the one framed thing on the page --- */
+      #app_container .ask-card {
+        background: var(--raise) !important; border: 1px solid var(--line) !important;
+        border-radius: 12px !important; padding: 6px !important; margin: 0 0 26px !important;
+      }
+      #app_container .ask-row { flex-wrap: nowrap; align-items: stretch; gap: 6px; }
+      #app_container .ask-row .form-group { flex: 1 1 0 !important; min-width: 0; }
+      #app_container .ask-row label { display: none; }
+      #app_container .ask-row input[type=text] {
+        height: 44px; border: 0 !important; background: transparent !important; box-shadow: none !important;
+        border-radius: 8px !important; padding: 0 12px !important; font-size: 1rem !important;
+        color: var(--ink) !important;
+      }
+      #app_container .ask-row input[type=text]::placeholder { color: var(--faint); }
+      #app_container .ask-row .btn { flex: 0 0 auto !important; height: 44px; padding: 0 18px; border-radius: 8px; }
+      #app_container #ask_result > * { margin-left: 12px; margin-right: 12px; }
+      #app_container #ask_result > *:last-child { margin-bottom: 10px; }
+      #app_container .ask-answer {
+        font-family: 'Bitter', Georgia, serif; font-size: 1.02rem; line-height: 1.6;
+        color: var(--ink); max-width: 68ch;
+      }
+
+      /* --- the feed: a table underneath, a column of recordings on screen --- */
+      #app_container .notebook-card {
+        background: none !important; border: 0 !important; box-shadow: none !important;
+        border-radius: 0 !important; padding: 0 !important; overflow: visible !important;
+      }
+      #app_container .dataTables_wrapper .dataTables_filter {
+        float: none !important; text-align: left !important; margin: 0 0 8px !important;
+      }
+      #app_container .dataTables_filter label { display: block; margin: 0; }
+      #app_container .dataTables_filter input {
+        width: 260px !important; max-width: 100%; height: 36px !important; min-height: 36px !important;
+        line-height: 34px !important; margin: 0 !important; box-sizing: border-box !important;
+        background: transparent !important; border: 1px solid var(--line) !important;
+        border-radius: 8px !important; padding: 0 12px !important; color: var(--ink) !important;
+        font-size: 0.86rem !important; box-shadow: none !important;
+      }
+      #app_container .dataTables_filter input::placeholder { color: var(--faint); }
+      #app_container table.dataTable thead { display: none; }
+      #app_container table.dataTable, #app_container table.dataTable tbody {
+        display: block; width: 100% !important; border: 0 !important; margin: 0 !important;
+        background: none !important;
+      }
+      #app_container table.dataTable tbody tr {
+        display: grid !important; grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas: 'date tags' 'entry entry'; gap: 8px 16px;
+        padding: 22px 0 18px !important; margin: 0 !important; border: 0 !important;
+        border-top: 1px solid var(--line) !important; border-radius: 0 !important;
+        background: none !important; box-shadow: none !important; transform: none !important;
+      }
+      #app_container table.dataTable tbody td {
+        display: block; padding: 0 !important; border: 0 !important; background: none !important;
+        width: auto !important; box-shadow: none !important; vertical-align: top;
+      }
+      #app_container table.dataTable tbody td:nth-child(1) {
+        grid-area: date; align-self: center; color: var(--muted) !important;
+        font-size: 0.8rem !important; font-variant-numeric: tabular-nums; white-space: nowrap;
+      }
+      #app_container table.dataTable tbody td:nth-child(2) { grid-area: entry; min-width: 0; }
+      #app_container table.dataTable tbody td:nth-child(3) { grid-area: tags; justify-self: end; align-self: center; }
+      #app_container table.dataTable tbody td.dataTables_empty { grid-column: 1 / -1; color: var(--muted) !important; }
+
+      #app_container .entry-container { padding: 0 !important; margin: 0 !important; background: none !important; border: 0 !important; }
+      #app_container .entry-text-clickable {
+        font-family: 'Bitter', Georgia, serif !important; font-size: 1.07rem !important;
+        font-weight: 400 !important; line-height: 1.62 !important; color: var(--ink) !important;
+        max-width: 68ch; padding: 0 !important; margin: 0 !important; background: none !important;
+        border: 0 !important; cursor: text;
+      }
+      #app_container .entry-audio { margin: 12px 0 0; }
+      #app_container details.entry-notes { margin: 10px 0 0; }
+      #app_container details.entry-notes summary {
+        color: var(--muted) !important; font-size: 0.82rem !important; font-weight: 400 !important;
+        cursor: pointer; width: fit-content;
+      }
+      #app_container details.entry-notes summary:hover { color: var(--ink) !important; }
+      #app_container .insight-list { display: grid; gap: 7px; margin: 10px 0 2px; padding: 0; border: 0; }
+      #app_container .insight {
+        display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 10px;
+        font-size: 0.93rem; line-height: 1.5; color: var(--soft);
+      }
+      #app_container .cat-badge {
+        display: inline-flex; align-items: center; gap: 8px; align-self: start; padding-top: 1px;
+        font-size: 0.8rem; color: var(--muted); background: none; border: 0;
+      }
+      #app_container .cat-badge::before {
+        content: ''; width: 7px; height: 7px; border-radius: 50%; background: #888; flex: none;
+      }
+      #app_container .cat-idea::before { background: #ffab40; }
+      #app_container .cat-observation::before { background: #00bcd4; }
+      #app_container .cat-todo::before { background: #ff5252; }
+      #app_container .cat-protocol::before { background: #00e676; }
+      #app_container .cat-data::before { background: #7c4dff; }
+      #app_container .cat-maintenance::before { background: #ff4081; }
+      #app_container .cat-discussion::before { background: #2979ff; }
+
+      /* --- actions: text until hovered, colour only where there is something to see --- */
+      #app_container .entry-toolbar {
+        display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px;
+        margin-top: 14px !important; opacity: 1 !important;
+      }
+      #app_container .btn-entry-tool {
+        display: inline-flex; align-items: center; gap: 6px; background: none !important;
+        border: 0 !important; box-shadow: none !important; border-radius: 4px !important;
+        padding: 2px 0 !important; color: var(--faint) !important; font-size: 0.8rem !important;
+        font-weight: 400 !important; cursor: pointer; transition: color 0.15s;
+      }
+      #app_container tr:hover .btn-entry-tool { color: var(--muted) !important; }
+      #app_container .btn-entry-tool:hover { color: var(--ink) !important; }
+      #app_container .btn-entry-tool.btn-lit-active { color: #B39DFF !important; }
+      #app_container .btn-entry-tool.btn-history-active { color: #E0A458 !important; }
+      #app_container .btn-entry-tool.btn-redo-pending { color: var(--accent-primary) !important; cursor: default; }
+      #app_container .btn-entry-tool.btn-entry-tool-delete:hover { color: #ff5252 !important; }
+      #app_container .btn-entry-tool.btn-audio {
+        border: 1px solid var(--line) !important; border-radius: 999px !important;
+        padding: 4px 13px !important; color: var(--soft) !important;
+      }
+      #app_container .btn-entry-tool.btn-audio:hover { border-color: var(--faint) !important; color: var(--ink) !important; }
+
+      /* --- tags --- */
+      #app_container .note-cell-wrapper {
+        display: flex !important; flex-direction: row !important; flex-wrap: nowrap; align-items: center;
+        justify-content: flex-end; gap: 6px; min-height: 0 !important; padding: 0 !important;
+      }
+      #app_container .note-tags-container { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+      #app_container .tag-pill {
+        background: rgba(0, 188, 212, 0.12) !important; color: var(--accent-primary) !important;
+        border: 0 !important; border-radius: 999px !important; padding: 2px 10px !important;
+        font-size: 0.78rem !important; font-weight: 500 !important; margin: 0 !important; cursor: pointer;
+      }
+      #app_container .note-actions {
+        display: inline-flex !important; flex: none; gap: 2px; opacity: 0; transition: opacity 0.15s;
+        margin: 0 !important; padding: 0 !important; position: static !important; order: -1;
+      }
+      #app_container tr:hover .note-actions, #app_container .note-actions:focus-within { opacity: 1; }
+      #app_container .btn-mini-action {
+        background: none !important; border: 0 !important; color: var(--faint) !important;
+        font-size: 0.75rem !important; padding: 0 4px !important; cursor: pointer; box-shadow: none !important;
+        min-width: 0 !important; width: auto !important; height: auto !important; border-radius: 4px !important;
+      }
+      #app_container .btn-mini-action:hover { color: var(--ink) !important; }
+      #app_container .ghost-pill { border-color: var(--line) !important; color: var(--faint) !important; }
+      #app_container .ghost-pill:hover { border-color: var(--faint) !important; color: var(--soft) !important; }
+
+      /* --- pager --- */
+      #app_container .dataTables_wrapper .dataTables_paginate {
+        float: none !important; text-align: center !important; padding: 22px 0 0 !important;
+        border-top: 1px solid var(--line); margin-top: 0;
+      }
+
+      /* --- phone: the same column, tags drop under the entry, filters scroll sideways --- */
+      @media (max-width: 640px) {
+        #app_container { padding: 18px 14px 56px !important; }
+        #app_container .hud-title { font-size: 1.45rem !important; }
+        #app_container .filter-row { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+        #app_container .filter-row::-webkit-scrollbar { display: none; }
+        #app_container table.dataTable tbody tr {
+          grid-template-columns: minmax(0, 1fr); grid-template-areas: 'date' 'entry' 'tags';
+        }
+        #app_container table.dataTable tbody td:nth-child(3) { justify-self: start; }
+        #app_container .note-cell-wrapper, #app_container .note-tags-container { justify-content: flex-start; }
+        #app_container .note-actions { opacity: 1; order: 2; }
+        #app_container .insight { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+        #app_container .entry-text-clickable { font-size: 1.02rem !important; }
+        #app_container .dataTables_filter input { width: 100% !important; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #app_container * { transition: none !important; }
+      }
     ")),
     
     div(class = "hud-bar",
-        # --- LEFT: TITLE ---
-        h4("LAB NOTEBOOK", 
-           style = "font-family: 'Montserrat', sans-serif; font-weight: 700; color: var(--accent-primary); margin: 0; letter-spacing: -1px; font-size: 1.6rem; margin-right: auto;"),
-        
-        # --- RIGHT: CLUSTER ---
-        # Using align-items: center here ensures vertically aligned children (pills & grid)
-        div(style = "display: flex; align-items: center; gap: 15px;",
-            
-            # FILTERS: MOSAIC CLUSTER
-            uiOutput("category_breakdown", style = "width: auto;"),
-            
-            # DIVIDER
-            div(style = "width: 1px; height: 40px; background: rgba(255, 255, 255, 0.15);"),
-            
-            # STATS
-            div(style = "display: flex; gap: 10px;",
-                div(class = "stat-pill", bsicons::bs_icon("journal-text"), textOutput("stat_total", inline = TRUE)),
-                div(class = "stat-pill", bsicons::bs_icon("clock-history"), textOutput("stat_last", inline = TRUE))
-            )
-        )
+        h4("Lab notebook", class = "hud-title"),
+        div(class = "hud-stats",
+            div(class = "stat-pill", bsicons::bs_icon("journal-text"), textOutput("stat_total", inline = TRUE)),
+            div(class = "stat-pill", bsicons::bs_icon("clock-history"), textOutput("stat_last", inline = TRUE))),
+        div(class = "hud-filters", uiOutput("category_breakdown"))
     ),
-    
+
     div(class = "ask-card",
         div(class = "ask-row",
             textInput("ask_question", label = NULL, width = "100%",
@@ -560,7 +775,7 @@ server <- function(input, output, session) {
                                     effective_time = first(effective_time),
                                     audio_file = paste(unique(na.omit(audio_file)), collapse="|"),
                                     categories_str = paste(unique(category), collapse = ","),
-                                    insights_html = paste0("<div style='margin-top:4px; font-size:0.9em; color:#bbb; display:flex; align-items:flex-start;'><span class='badge' style='background:#333; border:1px solid #555; margin-right:8px; min-width:80px;'>", category, "</span><span>", content, "</span></div>", collapse=""),
+                                    insights_html = paste0("<div class='insight'><span class='cat-badge cat-", tolower(category), "'>", category, "</span><span class='insight-text'>", content, "</span></div>", collapse=""),
                                     manual_note = paste(unique(na.omit(manual_note[manual_note != ""])), collapse="; "),
                                     version_count = max(version_count),
                                     lit_count = sum(lit_count),
@@ -592,7 +807,7 @@ server <- function(input, output, session) {
                                   url <- paste0("audio/", utils::URLencode(file, reserved = TRUE))
                                   # A button, not a player: a page of built-in audio players is
                                   # heavy for the browser. The player is made on the first click.
-                                  paste0("<div style='margin-top:6px;'><button class='btn-entry-tool btn-audio' ",
+                                  paste0("<div class='entry-audio'><button class='btn-entry-tool btn-audio' ",
                                          "data-src='", url, "'><i class='fa fa-play'></i> Play</button></div>")
                                 })
                                 
@@ -601,9 +816,9 @@ server <- function(input, output, session) {
                                   "<div class='entry-text-clickable' data-ids='", agg$grouped_ids, "' data-content='", gsub("'", "&#39;", agg$raw_transcript), "'>", agg$raw_transcript, "</div>",
                                   agg$attach_html,
                                   agg$audio_html,
-                                  "<details style='margin-bottom: 5px; margin-top: 5px;'>",
-                                  "<summary>Show Extraction</summary>",
-                                  "<div style='margin-left: 5px; padding-left: 10px; border-left: 2px solid #444; margin-top: 5px;'>", agg$insights_html, "</div>",
+                                  "<details class='entry-notes'>",
+                                  "<summary>Notes</summary>",
+                                  "<div class='insight-list'>", agg$insights_html, "</div>",
                                   "</details>",
                                   "<div class='entry-toolbar'>",
                                   "<button class='btn-entry-tool' onclick='Shiny.setInputValue(\"action_add_attachment\", ", agg$id, ", {priority: \"event\"})'><i class='fa fa-paperclip'></i> Attach</button>",
@@ -639,23 +854,19 @@ server <- function(input, output, session) {
     
     # "All" Singleton - Smaller and Aligned
     all_active <- if(current_filter == "All") "active" else ""
-    all_pill <- div(
-      class = paste("filter-pill", all_active), 
-      "data-cat" = "All", 
-      style = "border: 1px solid #666; color: #eee; border-radius: 8px; padding: 6px 14px; font-size: 0.85em; font-weight: 700; margin-right: 15px; background: rgba(255,255,255,0.05); align-self: center; width: 15px;", 
-      "All"
-    )
-    
+    all_pill <- div(class = paste("filter-pill", all_active), "data-cat" = "All", "All")
+
     pills <- lapply(1:nrow(counts), function(i) {
       cat_name <- counts$category[i]
       count <- counts$n[i]
       color <- ifelse(!is.null(cat_colors[[cat_name]]), cat_colors[[cat_name]], "#888")
       is_active <- if(current_filter == cat_name) "active" else ""
-      div(class = paste("filter-pill", is_active), "data-cat" = cat_name, style = paste0("border: 1px solid ", color, "; color: ", color, "; display: flex; align-items: center; gap: 5px; direction: ltr; background: rgba(0,0,0,0.2);"), span(style = paste0("background-color: ", color, "; width: 6px; height: 6px; border-radius: 50%; display: inline-block;")), paste(count, cat_name))
+      div(class = paste("filter-pill", is_active), "data-cat" = cat_name,
+          span(class = "cat-dot", style = paste0("background-color: ", color, ";")),
+          span(cat_name), span(class = "cat-count", count))
     })
-    
-    # PARENT CONTAINER: display:flex; align-items:center handles vertical centering of 'All' pill
-    tagList(all_pill, div(style = "display: flex; flex-direction: column; flex-wrap: wrap; height: 85px; gap: 3px; direction: rtl; align-content: flex-start;", pills))
+
+    div(class = "filter-row", all_pill, pills)
   })
   
   output$table_notes <- renderDT({
@@ -682,8 +893,11 @@ server <- function(input, output, session) {
     # Date column shows the phone-side capture time (recorded_at) when present,
     # falling back to transcription time for legacy v10 rows.
     datatable(df %>% select(ID = id, Date = effective_time, Entry = display, `My Notes` = note_render), escape = FALSE, selection = "single", rownames = FALSE, editable = FALSE, 
-              options = list(pageLength = 50, dom = 'ftp', autoWidth = FALSE, columnDefs = list(list(visible = FALSE, targets = 0), list(width = '130px', targets = 1), list(width = '35%', targets = 3)), language = list(search = "Search:")), 
-              callback = JS("// No blocking callback")) %>% formatDate(2, method = "toLocaleString")
+              options = list(pageLength = 50, dom = 'ftp', autoWidth = FALSE, columnDefs = list(list(visible = FALSE, targets = 0), list(width = '130px', targets = 1), list(width = '35%', targets = 3)), language = list(search = "", searchPlaceholder = "Filter entries\u2026")), 
+              callback = JS("// No blocking callback")) %>%
+      formatDate(2, method = "toLocaleString",
+                 params = list("en-US", list(weekday = "short", month = "short", day = "numeric",
+                                             year = "numeric", hour = "numeric", minute = "2-digit")))
   })
   
   observeEvent(input$action_add_attachment, { session$userData$attach_parent_id <- input$action_add_attachment; showModal(modalDialog(title = "Attach Image", fileInput("upload_file", "Choose Image/PDF", accept = c("image/*", ".pdf")), footer = modalButton("Close"), size = "m", easyClose = TRUE)) })
