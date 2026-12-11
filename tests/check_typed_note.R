@@ -4,10 +4,22 @@
 # Works on a temporary database; your notebook is never opened.
 suppressPackageStartupMessages({ library(DBI); library(RSQLite) })
 
+# Pull a definition out of app.R by name: take lines from the one that starts it
+# and keep adding until the result parses. Anchoring on "the next closing brace"
+# instead would quietly grab the wrong block the moment something is inserted
+# above it -- which is exactly what happened once.
 src <- readLines("app.R", warn = FALSE)
-start <- grep("^NOTE_CATEGORIES <- ", src); stopifnot(length(start) == 1)
-end <- start + which(src[start:length(src)] == "}")[1] - 1
-eval(parse(text = src[start:end]))
+take <- function(pattern) {
+  start <- grep(pattern, src)[1]
+  if (is.na(start)) stop("app.R has no line matching ", pattern)
+  for (end in start:length(src)) {
+    txt <- paste(src[start:end], collapse = "\n")
+    if (!inherits(try(parse(text = txt), silent = TRUE), "try-error")) return(txt)
+  }
+  stop("could not find the end of ", pattern)
+}
+eval(parse(text = take("^NOTE_CATEGORIES <- ")))
+eval(parse(text = take("^insert_typed_note <- function")))
 
 failures <- 0
 check <- function(name, ok) {

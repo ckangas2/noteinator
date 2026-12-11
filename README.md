@@ -42,6 +42,7 @@ a quiet spell takes about ten seconds longer while it reloads.
 ```
 scribe_v12.py     the service: watcher, upload server, transcription, extraction, DB
 extract.py        turns a transcript into notebook entries (shared by scribe and the worker)
+classify_note.py  reads a typed note, so it is filed like a recording without being rewritten
 asr.py            transcription backends and the idle-unload wrapper
 uploader.py       upload endpoint and the phone setup page
 compare_asr.py    run several ASR models over your own audio and compare
@@ -272,12 +273,20 @@ or the notebook's Redo button starts it. Settings already in the environment win
 
 ## Writing a note instead of recording one
 
-**Write**, beside the Ask box, opens a box to type a note: the text, a category,
-and optionally search terms for the literature agent. What you type is saved as
-both the entry and its transcript, so editing, **Redo** and **Versions** behave
+**Write**, beside the Ask box, opens a box to type a note. What you type is saved
+as both the entry and its transcript, so editing, **Redo** and **Versions** behave
 exactly as they do for a recording -- there is just no audio, so no **Play**.
-Saving starts the literature worker, which embeds the note so **Ask** and
-**Related** can see it, and searches it when search terms were given.
+
+Its category and its literature search are decided the way a recording's are:
+`classify_note.py` runs in the background and asks the extraction model to read
+the note, while the text itself stays exactly as typed. Pick a category or type
+search terms in the dialog and that choice is kept instead, and a search you asked
+for is never cancelled by the model deciding otherwise. If the model can't be
+reached, the note keeps the category it was given and isn't flagged: a typed note
+is never lost and never rewritten.
+
+Either way the literature worker runs afterwards, embedding the note so **Ask**
+and **Related** can see it, and searching it if it ended up flagged.
 
 For the times talking isn't an option: a shared room, a long catalogue number,
 or someone else at the bench.

@@ -123,6 +123,24 @@ split_searched <- function(md) {
 NOTE_CATEGORIES <- c("Observation", "Data", "Idea", "Protocol", "ToDo",
                      "Maintenance", "Discussion", "General")
 
+# Picked in the Write dialog to hand the decision to the model, the way a
+# recording's category and literature query are decided by the extraction pass.
+NOTE_AUTO <- "Decide for me"
+CLASSIFY_SCRIPT <- normalizePath("classify_note.py", mustWork = FALSE)
+
+# Read a typed note the way a recording is read: the same model decides its
+# category and whether it is worth looking up, while the text stays as typed.
+# Runs in the background and starts the literature worker itself when it is done,
+# so saving a note never waits for a model to load.
+classify_typed_note <- function(db, id, fill) {
+  if (!file.exists(CLASSIFY_SCRIPT) || !length(fill)) return(FALSE)
+  cmd <- paste("python3", shQuote(CLASSIFY_SCRIPT), "--db", shQuote(normalizePath(db)),
+               "--id", as.integer(id), "--fill", shQuote(paste(fill, collapse = ",")),
+               ">>", shQuote(file.path(dirname(normalizePath(db)), "lit_worker.log")), "2>&1")
+  system2("/bin/bash", c("-lc", shQuote(cmd)), wait = FALSE, stdout = FALSE, stderr = FALSE)
+  TRUE
+}
+
 # Save a note someone typed in the notebook. It becomes an ordinary entry: the
 # text is both the entry and its transcript, so editing, Redo and Versions behave
 # as they do for a recording. There is no audio, so no Play button.
@@ -219,6 +237,12 @@ FEED_SIGNATURE_SQL <- paste0("
                  COALESCE(GROUP_CONCAT(COALESCE(manual_note, ''), '~'), '')
           FROM lab_notes WHERE deleted_at IS NULL)
       || '|' || (SELECT COUNT(*) FROM note_literature WHERE status = 'ok')
+      -- One row per category, so the feed notices an entry moving between them:
+      -- a typed note being filed by the model, or a Redo changing its mind. Short,
+      -- since there are only a handful of categories.
+      || '|' || (SELECT COALESCE(GROUP_CONCAT(c || n, '~'), '') FROM
+                   (SELECT category AS c, COUNT(*) AS n FROM lab_notes
+                    WHERE deleted_at IS NULL GROUP BY category ORDER BY category))
       || '|' || (SELECT COUNT(*) FROM lab_notes l WHERE l.deleted_at IS NULL AND ", LIT_SEARCHING_SQL, ")
       || '|' || (SELECT COUNT(*) FROM entry_attachments)
       || '|' || (SELECT COUNT(*) FROM entry_history)
@@ -1438,19 +1462,32 @@ server <- function(input, output, session) {
           textAreaInput("note_text", label = NULL, width = "100%", height = "150px",
                         placeholder = "What happened, or what you're thinking…"),
           div(class = "write-note-row",
-              selectInput("note_category", "Category", choices = NOTE_CATEGORIES,
-                          selected = "Observation", width = "180px"),
-              textInput("note_lit_query", "Look it up (optional)", width = "100%",
-                        placeholder = "search terms for the literature agent"))),
+              selectInput("note_category", "Category",
+                          choices = c(NOTE_AUTO, NOTE_CATEGORIES),
+                          selected = NOTE_AUTO, width = "180px"),
+              textInput("note_lit_query", "Look it up", width = "100%",
+                        placeholder = "search terms, or leave blank and the model decides")),
+          div(class = "write-note-hint",
+              "Left as they are, the same model that reads your recordings decides the",
+              "category and whether this is worth looking up. The note itself is saved",
+              "as you typed it either way.")),
       footer = tagList(modalButton("Cancel"),
                        actionButton("save_note", "Save note", class = "btn-primary"))
     ))
   })
 
   observeEvent(input$save_note, {
+    chosen <- input$note_category %||% NOTE_AUTO
+    typed_query <- trimws(input$note_lit_query %||% "")
+    # Whatever was left alone in the dialog is handed to the model afterwards.
+    fill <- c(if (identical(chosen, NOTE_AUTO)) "category",
+              if (!nzchar(typed_query)) "lit")
+
     con <- dbConnect(SQLite(), SESSION_DB)
     new_id <- tryCatch(
-      insert_typed_note(con, input$note_text, input$note_category, input$note_lit_query),
+      insert_typed_note(con, input$note_text,
+                        if (identical(chosen, NOTE_AUTO)) "General" else chosen,
+                        typed_query),
       finally = dbDisconnect(con))
     if (is.null(new_id)) {
       showNotification("Nothing to save — the note is empty.", type = "warning", duration = 4)
@@ -1459,14 +1496,22 @@ server <- function(input, output, session) {
     removeModal()
     updateTextAreaInput(session, "note_text", value = "")
     updateTextInput(session, "note_lit_query", value = "")
-    # Embeds it, so Ask and Related see it, and searches it when a query was given.
-    started <- start_lit_worker(SESSION_DB)
-    showNotification(
-      if (nzchar(trimws(input$note_lit_query %||% ""))) {
+
+    if (length(fill)) {
+      # The model reads it, then starts the literature worker itself.
+      started <- classify_typed_note(SESSION_DB, new_id, fill)
+      showNotification(
+        if (started) "Note saved. Reading it now — its category and any literature search follow in a moment."
+        else "Note saved. classify_note.py wasn't found next to app.R, so it keeps the category you gave it.",
+        type = "message", duration = 5)
+    } else {
+      # Nothing to decide: embed it, and search it since a query was given.
+      started <- start_lit_worker(SESSION_DB)
+      showNotification(
         if (started) "Note saved. The literature agent is looking it up."
-        else "Note saved. It will be looked up with the next literature pass."
-      } else "Note saved.",
-      type = "message", duration = 4)
+        else "Note saved. It will be looked up with the next literature pass.",
+        type = "message", duration = 4)
+    }
   })
 
   # --- ASK YOUR NOTEBOOK ---------------------------------------------------------

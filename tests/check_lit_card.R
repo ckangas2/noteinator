@@ -2,10 +2,21 @@
 # so the literature card can show the terms it actually searched.
 # Run from the repo:  Rscript tests/check_lit_card.R
 # No notebook data is read; every briefing here is written for this file.
+# Pull a definition out of app.R by name: take lines from the one that starts it
+# and keep adding until the result parses, so inserting code above it can't make
+# this grab the wrong block.
 src <- readLines("app.R", warn = FALSE)
-start <- grep("^LIT_SEARCHED_PAT <- ", src); stopifnot(length(start) == 1)
-end <- start + which(src[start:length(src)] == "}")[1] - 1
-eval(parse(text = src[start:end]))
+take <- function(pattern) {
+  start <- grep(pattern, src)[1]
+  if (is.na(start)) stop("app.R has no line matching ", pattern)
+  for (end in start:length(src)) {
+    txt <- paste(src[start:end], collapse = "\n")
+    if (!inherits(try(parse(text = txt), silent = TRUE), "try-error")) return(txt)
+  }
+  stop("could not find the end of ", pattern)
+}
+eval(parse(text = take("^LIT_SEARCHED_PAT <- ")))
+eval(parse(text = take("^split_searched <- function")))
 
 failures <- 0
 check <- function(name, ok) {
