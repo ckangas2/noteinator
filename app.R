@@ -116,6 +116,37 @@ split_searched <- function(md) {
        searched = if (nzchar(terms)) terms else NULL)
 }
 
+# The categories the extraction pass can produce (extract.py CATEGORIES, plus the
+# General it falls back to). A typed note is filed by hand, so it picks from the
+# same list rather than a free-text box: the pills, the filter and the colours all
+# work off these names.
+NOTE_CATEGORIES <- c("Observation", "Data", "Idea", "Protocol", "ToDo",
+                     "Maintenance", "Discussion", "General")
+
+# Save a note someone typed in the notebook. It becomes an ordinary entry: the
+# text is both the entry and its transcript, so editing, Redo and Versions behave
+# as they do for a recording. There is no audio, so no Play button.
+#
+# Returns the new entry's id, or NULL when there was nothing to save. The caller
+# starts the literature worker, which embeds the entry (for Ask and Related) and,
+# when a query was given, searches it.
+insert_typed_note <- function(con, text, category, lit_query = NULL) {
+  text <- trimws(if (is.null(text)) "" else as.character(text)[1])
+  if (!nzchar(text)) return(NULL)
+  if (!isTRUE(category %in% NOTE_CATEGORIES)) category <- "General"
+  query <- trimws(if (is.null(lit_query)) "" else as.character(lit_query)[1])
+  wants_lit <- nzchar(query)
+  dbExecute(con,
+    "INSERT INTO lab_notes (timestamp, category, content, raw_transcript, recorded_at,
+                            audio_file, needs_lit_search, lit_query)
+     VALUES (?, ?, ?, ?, ?, NULL, ?, ?)",
+    params = list(format(Sys.time(), "%Y-%m-%d %H:%M:%S"), category, text, text,
+                  format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+                  if (wants_lit) 1L else 0L,
+                  if (wants_lit) query else NA_character_))
+  dbGetQuery(con, "SELECT last_insert_rowid() AS id")$id[1]
+}
+
 safe_markdown <- function(md) {
   if (is.null(md) || length(md) == 0 || is.na(md[1])) return(HTML(""))
   md <- gsub("<", "&lt;", as.character(md[1]), fixed = TRUE)
@@ -647,6 +678,18 @@ ui <- tagList(
         border: 1px solid #333; border-radius: 999px; padding: 1px 8px;
       }
       .lit-searched-terms { color: #9aa; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .write-note textarea { background: #111 !important; border: 1px solid #444 !important;
+        color: #eee !important; border-radius: 6px; font-size: 0.95em; line-height: 1.55;
+        padding: 10px 12px; resize: vertical;
+        /* Shiny's textarea defaults to monospace; a note is prose. */
+        font-family: inherit !important; }
+      .write-note textarea:focus { border-color: var(--accent-primary) !important; outline: none; }
+      .write-note-row { display: flex; gap: 12px; align-items: flex-end; margin-top: 10px; flex-wrap: wrap; }
+      .write-note-row .form-group { margin-bottom: 0; flex: 1 1 180px; min-width: 0; }
+      .write-note-row label { color: #888; font-size: 0.78em; font-weight: 500; }
+      .write-note-row input[type=text], .write-note-row select {
+        background: #111 !important; border: 1px solid #444 !important; color: #eee !important;
+        border-radius: 6px; height: 34px; }
       .related-entry { border-bottom: 1px solid #333; padding: 8px 0; cursor: pointer; }
       .related-entry:hover { background: rgba(255,255,255,0.03); }
       .related-score { color: #888; font-size: 0.8em; font-family: monospace; float: right; }
@@ -1026,7 +1069,9 @@ ui <- tagList(
         div(class = "ask-row",
             textInput("ask_question", label = NULL, width = "100%",
                       placeholder = "Ask your notebook\u2026"),
-            actionButton("ask_go", "Ask", icon = icon("search"), class = "btn-primary")),
+            actionButton("ask_go", "Ask", icon = icon("search"), class = "btn-primary"),
+            actionButton("write_note", "Write", icon = icon("pen"),
+                         title = "Add a note by typing it instead of recording it")),
         uiOutput("ask_result")
     )
     ),
@@ -1382,6 +1427,48 @@ server <- function(input, output, session) {
       showNotification("Redo queued, but lit_worker.py wasn't found next to app.R. It will run with the next literature pass.", type = "warning", duration = 8)
     }
   })
+  # --- WRITING A NOTE BY HAND ----------------------------------------------------
+  # For the times talking isn't an option: a quiet room, a long number, someone
+  # else's bench. What is typed is saved as both the entry and its transcript, so
+  # it behaves like any other entry afterwards.
+  observeEvent(input$write_note, {
+    showModal(modalDialog(
+      title = "Write a note", easyClose = TRUE, size = "m",
+      div(class = "write-note",
+          textAreaInput("note_text", label = NULL, width = "100%", height = "150px",
+                        placeholder = "What happened, or what you're thinking…"),
+          div(class = "write-note-row",
+              selectInput("note_category", "Category", choices = NOTE_CATEGORIES,
+                          selected = "Observation", width = "180px"),
+              textInput("note_lit_query", "Look it up (optional)", width = "100%",
+                        placeholder = "search terms for the literature agent"))),
+      footer = tagList(modalButton("Cancel"),
+                       actionButton("save_note", "Save note", class = "btn-primary"))
+    ))
+  })
+
+  observeEvent(input$save_note, {
+    con <- dbConnect(SQLite(), SESSION_DB)
+    new_id <- tryCatch(
+      insert_typed_note(con, input$note_text, input$note_category, input$note_lit_query),
+      finally = dbDisconnect(con))
+    if (is.null(new_id)) {
+      showNotification("Nothing to save — the note is empty.", type = "warning", duration = 4)
+      return()
+    }
+    removeModal()
+    updateTextAreaInput(session, "note_text", value = "")
+    updateTextInput(session, "note_lit_query", value = "")
+    # Embeds it, so Ask and Related see it, and searches it when a query was given.
+    started <- start_lit_worker(SESSION_DB)
+    showNotification(
+      if (nzchar(trimws(input$note_lit_query %||% ""))) {
+        if (started) "Note saved. The literature agent is looking it up."
+        else "Note saved. It will be looked up with the next literature pass."
+      } else "Note saved.",
+      type = "message", duration = 4)
+  })
+
   # --- ASK YOUR NOTEBOOK ---------------------------------------------------------
   # One state value: NULL, or a list with status "running", "done" or "error".
   ask_state <- reactiveVal(NULL)

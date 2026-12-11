@@ -270,6 +270,18 @@ Any setting the worker wasn't started with is read from `~/noteinator.env` (or t
 file `NOTEINATOR_ENV_FILE` names), so it behaves the same whether scribe, the timer
 or the notebook's Redo button starts it. Settings already in the environment win.
 
+## Writing a note instead of recording one
+
+**Write**, beside the Ask box, opens a box to type a note: the text, a category,
+and optionally search terms for the literature agent. What you type is saved as
+both the entry and its transcript, so editing, **Redo** and **Versions** behave
+exactly as they do for a recording -- there is just no audio, so no **Play**.
+Saving starts the literature worker, which embeds the note so **Ask** and
+**Related** can see it, and searches it when search terms were given.
+
+For the times talking isn't an option: a shared room, a long catalogue number,
+or someone else at the bench.
+
 ## Memory
 
 A notebook you can't search by meaning is a diary. `memory.py` gives every entry
