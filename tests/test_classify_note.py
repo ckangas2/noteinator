@@ -152,6 +152,19 @@ check("a note deleted while the model was reading it is left deleted",
 r = run(db, 99999)
 check("an id that isn't there is not an error", r.returncode == 0)
 
+# --- the way bigtop is actually set up: the model is named in noteinator.env, not
+# --- in the environment the notebook was started with -------------------------------
+fakes.STATE["entries"] = [{"category": "Idea", "content": "x",
+                           "needs_lit_search": True, "lit_query": "from the env file"}]
+with open(sealed.ENV_FILE, "w") as f:
+    f.write(f"OLLAMA_MODEL=test-model\nOLLAMA_URL=http://127.0.0.1:{srv.server_port}/api/generate\n")
+db, nid = fresh()
+r = run(db, nid, model=False)                       # nothing in the environment
+cat, flagged, query, _, _ = row(db, nid)
+check("a model named only in noteinator.env is found, as the worker and Ask find it",
+      r.returncode == 0 and cat == "Idea" and flagged == 1 and query == "from the env file")
+open(sealed.ENV_FILE, "w").close()
+
 srv.shutdown()
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

@@ -127,6 +127,12 @@ def main(argv=None):
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
+    # The notebook UI is started by systemd without the Ollama model in its
+    # environment, and it is the UI that launches this. So read noteinator.env
+    # first, the way the worker and Ask do; the environment still wins over it.
+    from lit_worker import load_env_file
+    load_env_file()
+
     fill = {part.strip() for part in args.fill.split(",") if part.strip()}
     text = note_text(args.db, args.id)
     if not text:
